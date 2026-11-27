@@ -4,6 +4,7 @@ import io
 import os
 import re
 import secrets
+import tempfile
 import uuid
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -36,9 +37,10 @@ from database import get_connection, init_db
 
 BASE_DIR = Path(__file__).resolve().parent
 IS_VERCEL = bool(os.environ.get("VERCEL"))
-UPLOAD_FOLDER = Path("/tmp/ecosort_uploads") if IS_VERCEL else (BASE_DIR / "static" / "uploads")
+TMP_DIR = Path(tempfile.gettempdir())
+UPLOAD_FOLDER = (TMP_DIR / "ecosort_uploads") if IS_VERCEL else (BASE_DIR / "static" / "uploads")
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
-SECRET_KEY_FILE = Path("/tmp/.secret_key") if IS_VERCEL else (BASE_DIR / ".secret_key")
+SECRET_KEY_FILE = (TMP_DIR / ".secret_key") if IS_VERCEL else (BASE_DIR / ".secret_key")
 
 
 def _load_secret_key() -> str:
