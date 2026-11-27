@@ -1,0 +1,70 @@
+{% extends "base_app.html" %}
+{% set active_page = 'challenges' %}
+{% block title %}Eco Challenges | EcoSort AI{% endblock %}
+{% block page_title %}Daily & Weekly Eco Challenges{% endblock %}
+{% block page_subtitle %}Join environmental missions and earn bonus Eco-Points automatically when you scan matching waste{% endblock %}
+
+{% block content %}
+<div class="grid-auto" id="challengesGrid">
+    <div class="card">Loading active challenges...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadChallenges() {
+    const res = await fetch("/api/gamification");
+    if (res.status === 401) { window.location.href = "/login-page"; return; }
+    const data = await res.json();
+    const grid = document.getElementById("challengesGrid");
+    grid.replaceChildren();
+
+    if (!data.challenges.length) {
+        grid.innerHTML = `<div class="card">No active challenges right now.</div>`;
+        return;
+    }
+
+    data.challenges.forEach(ch => {
+        const pct = Math.min(100, Math.round((ch.progress_count / ch.target_count) * 100));
+        const completed = ch.user_status === "completed";
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <span class="badge ${ch.challenge_type === 'daily' ? 'badge-amber' : 'badge-blue'}">${ch.challenge_type.toUpperCase()}</span>
+                <span class="badge badge-green">+${ch.bonus_points} Bonus Pts</span>
+            </div>
+            <h3 style="font-size:17px; font-weight:800; margin-bottom:6px;">${ch.title}</h3>
+            <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:14px;">${ch.description}</p>
+            <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px; display:flex; justify-content:space-between;">
+                <span>Target: ${ch.target_category === 'any' ? 'Any verified waste' : ch.target_category}</span>
+                <strong>${ch.progress_count} / ${ch.target_count}</strong>
+            </div>
+            <div class="progress-track" style="margin-bottom:16px;">
+                <div class="progress-fill" style="width:${pct}%;"></div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:12px; color:var(--text-muted);">Period: ${ch.period_key}</span>
+                ${completed
+                    ? `<span class="badge badge-green">Completed</span>`
+                    : (ch.joined
+                        ? `<a href="/detect" class="btn btn-secondary btn-sm">Scan Now →</a>`
+                        : `<button class="btn btn-primary btn-sm" onclick="joinChallenge(${ch.challenge_id})">Join Challenge</button>`
+                    )
+                }
+            </div>
+        `;
+        grid.appendChild(card);
+    });
+}
+
+async function joinChallenge(id) {
+    const res = await fetch(`/api/challenges/${id}/join`, { method: "POST" });
+    const data = await res.json();
+    EcoSort.toast(data.message);
+    if (res.ok) loadChallenges();
+}
+
+loadChallenges();
+</script>
+{% endblock %}

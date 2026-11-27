@@ -1,0 +1,321 @@
+{% extends "base_app.html" %}
+{% set active_page = 'dashboard' %}
+{% block title %}Dashboard | EcoSort AI{% endblock %}
+{% block page_title %}Sustainability Dashboard{% endblock %}
+{% block page_subtitle %}Real-time waste intelligence, environmental impact, and activity insights{% endblock %}
+
+{% block content %}
+<!-- Top Level Banner + Smart Impact -->
+<div class="card" style="background:linear-gradient(135deg, #09241b 0%, #104231 100%); color:#ffffff; margin-bottom:22px; border:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:20px;">
+        <div>
+            <span class="badge" style="background:rgba(16,185,129,0.25); color:#6ee7b7; margin-bottom:10px;" id="dashLevelBadge">Level 1 • Eco Seedling</span>
+            <h2 style="font-size:24px; font-weight:800; margin-bottom:6px;">Welcome back, <span id="dashUserName">{{ session.get('user_name', 'Member') }}</span></h2>
+            <p style="color:#bfe3d4; font-size:14px; max-width:620px;" id="dashLevelHint">Loading your verified level progress...</p>
+            <div style="margin-top:12px; max-width:420px;">
+                <div class="progress-track" style="background:rgba(255,255,255,0.16); height:10px;">
+                    <div class="progress-fill" id="dashLevelProgress" style="width:0%;"></div>
+                </div>
+            </div>
+        </div>
+        <div style="display:flex; gap:14px; flex-wrap:wrap;">
+            <div style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); padding:16px 20px; border-radius:14px; min-width:155px;">
+                <div style="font-size:12px; color:#9fd2bf;">Verified Eco-Points</div>
+                <div style="font-size:30px; font-weight:800; color:#34d399;" id="dashEcoPoints">0</div>
+                <div style="font-size:12px; color:#bfe3d4;">Streak: <strong id="dashStreak">0</strong> day(s)</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); padding:16px 20px; border-radius:14px; min-width:175px;">
+                <div style="font-size:12px; color:#9fd2bf;">Smart Impact Tracker</div>
+                <div style="font-size:30px; font-weight:800; color:#ffffff;"><span id="dashSortedKg">0.00</span> <span style="font-size:15px; font-weight:600;">kg</span></div>
+                <div style="font-size:12px; color:#bfe3d4;">Recyclable: <strong id="dashRecyclableKg">0.00 kg</strong></div>
+            </div>
+        </div>
+    </div>
+    <p id="impactFormulaNote" style="margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,0.12); font-size:12px; color:#9fd2bf;"></p>
+</div>
+
+<!-- KPI Cards -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">Total Waste Classified</span>
+            <span class="kpi-icon" style="background:#d1fae5; color:#059669;">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            </span>
+        </div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-foot">All verified & logged detections</div>
+    </div>
+
+    <div class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">Recyclable Collected</span>
+            <span class="kpi-icon" style="background:#dbeafe; color:#2563eb;">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 19H4.815a1.83 1.83 0 0 1-1.57-.881 1.785 1.785 0 0 1-.004-1.784L7.196 9.5"/><path d="M11 19h8.203a1.83 1.83 0 0 0 1.556-.89 1.784 1.784 0 0 0 0-1.775l-1.226-2.12"/><path d="m14 16-3 3 3 3"/></svg>
+            </span>
+        </div>
+        <div class="kpi-value" id="kpiRecyclable">0</div>
+        <div class="kpi-foot">Plastic, Paper, Metal, Glass</div>
+    </div>
+
+    <div class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">Biodegradable & Organic</span>
+            <span class="kpi-icon" style="background:#dcfce7; color:#16a34a;">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+            </span>
+        </div>
+        <div class="kpi-value" id="kpiOrganic">0</div>
+        <div class="kpi-foot">Compostable green-bin stream</div>
+    </div>
+
+    <div class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">E-Waste & Hazardous</span>
+            <span class="kpi-icon" style="background:#ede9fe; color:#7c3aed;">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M20 15h2"/></svg>
+            </span>
+        </div>
+        <div class="kpi-value" id="kpiEwaste">0</div>
+        <div class="kpi-foot">Safely diverted toxic items</div>
+    </div>
+</div>
+
+<!-- Charts Row -->
+<div class="grid-2" style="margin-bottom:22px;">
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <div class="card-title">Activity Overview</div>
+                <div class="card-subtitle">Verified scans & Eco-Points over time</div>
+            </div>
+            <div class="tabs" style="border:none; padding:0; margin:0;">
+                <button class="tab-btn active" id="tabWeekly" onclick="switchChartPeriod('weekly')">Weekly</button>
+                <button class="tab-btn" id="tabMonthly" onclick="switchChartPeriod('monthly')">Monthly</button>
+            </div>
+        </div>
+        <div style="height:260px;">
+            <canvas id="activityChart"></canvas>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <div class="card-title">Category Breakdown</div>
+                <div class="card-subtitle">Distribution across waste streams</div>
+            </div>
+            <a href="/disposal-guide" class="btn btn-secondary btn-sm">Bin Rules</a>
+        </div>
+        <div style="height:260px; display:flex; align-items:center; justify-content:center;">
+            <canvas id="categoryChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- Recent History & Achievement Badges -->
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <div class="card-title">Recent Detections</div>
+                <div class="card-subtitle">Latest items scanned from camera or upload</div>
+            </div>
+            <a href="/history" class="btn btn-secondary btn-sm">View All</a>
+        </div>
+        <div id="recentHistoryList" style="display:flex; flex-direction:column; gap:10px;">
+            <p style="color:var(--text-muted); font-size:13.5px;">Loading recent scans...</p>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <div class="card-title">Achievement Badges</div>
+                <div class="card-subtitle">Unlocked automatically from verified actions</div>
+            </div>
+            <a href="/my-points" class="btn btn-secondary btn-sm">Rewards Hub</a>
+        </div>
+        <div id="dashBadgesGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:12px;">
+            <p style="color:var(--text-muted); font-size:13.5px;">Loading badges...</p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let dashData = null;
+let activityChart = null;
+let categoryChart = null;
+
+function renderActivityChart(mode) {
+    if (!dashData) return;
+    const rows = mode === "monthly" ? dashData.monthly_activity : dashData.weekly_activity;
+    const labels = rows.length ? rows.map(r => r.label) : ["No data"];
+    const scans = rows.length ? rows.map(r => r.scans) : [0];
+    const points = rows.length ? rows.map(r => r.points) : [0];
+
+    const ctx = document.getElementById("activityChart").getContext("2d");
+    if (activityChart) activityChart.destroy();
+    activityChart = new Chart(ctx, {
+        type: "bar",
+        data: {
+            labels,
+            datasets: [
+                {
+                    label: "Scans",
+                    data: scans,
+                    backgroundColor: "#10b981",
+                    borderRadius: 6
+                },
+                {
+                    label: "Eco-Points",
+                    data: points,
+                    backgroundColor: "#0f766e",
+                    borderRadius: 6
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom" } },
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+        }
+    });
+}
+
+function switchChartPeriod(mode) {
+    document.getElementById("tabWeekly").classList.toggle("active", mode === "weekly");
+    document.getElementById("tabMonthly").classList.toggle("active", mode === "monthly");
+    renderActivityChart(mode);
+}
+
+function renderCategoryChart(breakdown) {
+    const ctx = document.getElementById("categoryChart").getContext("2d");
+    if (categoryChart) categoryChart.destroy();
+    if (!breakdown || breakdown.length === 0) {
+        categoryChart = new Chart(ctx, {
+            type: "doughnut",
+            data: { labels: ["No Detections Yet"], datasets: [{ data: [1], backgroundColor: ["#e2e8f0"] }] },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+        return;
+    }
+    const palette = ["#10b981", "#2563eb", "#7c3aed", "#0d9488", "#d97706", "#dc2626", "#475569", "#059669"];
+    categoryChart = new Chart(ctx, {
+        type: "doughnut",
+        data: {
+            labels: breakdown.map(b => b.waste_category),
+            datasets: [{
+                data: breakdown.map(b => b.count),
+                backgroundColor: breakdown.map((_, i) => palette[i % palette.length]),
+                borderWidth: 2,
+                borderColor: "#ffffff"
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "right" } }
+        }
+    });
+}
+
+async function loadDashboard() {
+    try {
+        const res = await fetch("/api/dashboard-stats");
+        if (res.status === 401) {
+            window.location.href = "/login-page";
+            return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+            EcoSort.toast(data.message || "Could not load dashboard");
+            return;
+        }
+        dashData = data;
+
+        const lvl = data.user.level;
+        document.getElementById("dashUserName").textContent = data.user.name;
+        document.getElementById("dashLevelBadge").textContent = `Level ${lvl.level} • ${lvl.title}`;
+        document.getElementById("dashLevelProgress").style.width = `${lvl.progress_pct}%`;
+        document.getElementById("dashLevelHint").textContent = lvl.next_level_points
+            ? `${lvl.points_to_next} more Eco-Points to reach the next level (${lvl.next_level_points} pts).`
+            : "Maximum Sustainability Champion rank achieved!";
+
+        document.getElementById("dashEcoPoints").textContent = data.user.eco_points;
+        document.getElementById("dashStreak").textContent = data.user.streak_days;
+        document.getElementById("dashSortedKg").textContent = data.impact.total_sorted_kg.toFixed(2);
+        document.getElementById("dashRecyclableKg").textContent = data.impact.recyclable_kg.toFixed(2) + " kg";
+        document.getElementById("impactFormulaNote").textContent = "Impact Methodology: " + data.impact.formula_note;
+
+        document.getElementById("kpiTotal").textContent = data.metrics.total_classified;
+        document.getElementById("kpiRecyclable").textContent = data.metrics.recyclable_count;
+        document.getElementById("kpiOrganic").textContent = data.metrics.biodegradable_count;
+        document.getElementById("kpiEwaste").textContent = data.metrics.ewaste_hazardous_count;
+
+        renderActivityChart("weekly");
+        renderCategoryChart(data.category_breakdown);
+
+        // Recent History
+        const recBox = document.getElementById("recentHistoryList");
+        recBox.replaceChildren();
+        if (!data.recent_records.length) {
+            recBox.innerHTML = `<div style="padding:18px; text-align:center; color:var(--text-muted); background:var(--bg-app); border-radius:12px;">No detections yet. <a href="/detect" style="font-weight:700;">Scan your first waste item →</a></div>`;
+        } else {
+            data.recent_records.forEach(item => {
+                const row = document.createElement("div");
+                row.style.cssText = "display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--border); border-radius:12px;";
+                row.innerHTML = `
+                    <img src="${item.image_url || ''}" alt="" style="width:48px; height:48px; object-fit:cover; border-radius:9px; background:#eaf6ef;">
+                    <div style="flex:1; min-width:0;">
+                        <div style="font-weight:700; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${item.detected_item || item.waste_category}</div>
+                        <div style="font-size:12px; color:var(--text-muted);">${item.waste_category} • ${Number(item.confidence).toFixed(1)}%</div>
+                    </div>
+                    <span class="badge ${item.is_uncertain ? 'badge-amber' : 'badge-green'}">+${item.points_awarded} pts</span>
+                `;
+                recBox.appendChild(row);
+            });
+        }
+
+        // Achievements
+        const badgeGrid = document.getElementById("dashBadgesGrid");
+        badgeGrid.replaceChildren();
+        data.achievements.forEach(a => {
+            const card = document.createElement("div");
+            card.style.cssText = `padding:14px; border-radius:12px; border:1px solid ${a.unlocked ? '#a7f3d0' : 'var(--border)'}; background:${a.unlocked ? '#f0fdf7' : '#f8fafc'}; opacity:${a.unlocked ? '1' : '0.62'};`;
+            card.innerHTML = `
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                    <span class="badge" style="background:${a.unlocked ? a.badge_color : '#cbd5e1'}; color:#fff;">${a.unlocked ? 'Unlocked' : 'Locked'}</span>
+                </div>
+                <div style="font-weight:700; font-size:13.5px; margin-bottom:3px;">${a.title}</div>
+                <div style="font-size:12px; color:var(--text-muted);">${a.description}</div>
+            `;
+            badgeGrid.appendChild(card);
+        });
+
+        // Notifications dropdown
+        const notifList = document.getElementById("notifList");
+        const notifDot = document.getElementById("notifDot");
+        if (data.notifications && data.notifications.length) {
+            notifList.replaceChildren();
+            let hasUnread = false;
+            data.notifications.forEach(n => {
+                if (!n.is_read) hasUnread = true;
+                const el = document.createElement("div");
+                el.style.cssText = `padding:8px 10px; border-radius:8px; background:${n.is_read ? '#f8fafc' : '#ecfdf5'}; border:1px solid var(--border);`;
+                el.innerHTML = `<strong style="display:block; color:var(--text-main);">${n.title}</strong><span>${n.message}</span>`;
+                notifList.appendChild(el);
+            });
+            if (hasUnread && notifDot) notifDot.style.display = "block";
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+loadDashboard();
+</script>
+{% endblock %}

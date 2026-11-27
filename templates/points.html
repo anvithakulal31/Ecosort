@@ -1,0 +1,191 @@
+{% extends "base_app.html" %}
+{% set active_page = 'points' %}
+{% block title %}Points & Rewards | EcoSort AI{% endblock %}
+{% block page_title %}Eco-Points, Badges & Rewards{% endblock %}
+{% block page_subtitle %}Track your verified points, unlock achievement badges, and redeem real campus eco-rewards{% endblock %}
+
+{% block content %}
+<div class="grid-3" style="margin-bottom:22px;">
+    <div class="card" style="background:linear-gradient(135deg, #09241b, #0f3e2e); color:#fff; border:none;">
+        <div style="font-size:12px; color:#9fd2bf; font-weight:700; text-transform:uppercase;">Available Balance</div>
+        <div style="font-size:40px; font-weight:800; color:#34d399; margin:6px 0;" id="ptsBalance">0</div>
+        <div style="font-size:13px; color:#cce7dc;" id="ptsLevelTitle">Level 1 • Eco Seedling</div>
+        <div class="progress-track" style="margin-top:12px; background:rgba(255,255,255,0.16);">
+            <div class="progress-fill" id="ptsLevelBar" style="width:0%;"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div style="font-size:13px; font-weight:700; color:var(--text-muted); margin-bottom:10px;">How Points Are Earned</div>
+        <ul style="font-size:13px; color:var(--text-main); padding-left:18px; display:flex; flex-direction:column; gap:5px;">
+            <li><strong>+10–25 pts:</strong> Confident, non-duplicate waste detection</li>
+            <li><strong>+25–50 pts:</strong> Completing Daily & Weekly Eco Challenges</li>
+            <li><strong>Anti-Abuse Guard:</strong> Duplicate images & uncertain scans earn 0 points</li>
+        </ul>
+    </div>
+
+    <div class="card">
+        <div style="font-size:13px; font-weight:700; color:var(--text-muted); margin-bottom:10px;">Unlocked Badges</div>
+        <div style="font-size:32px; font-weight:800; color:var(--accent-deep);" id="ptsBadgeCount">0 / 0</div>
+        <div style="font-size:13px; color:var(--text-muted); margin-top:4px;">Automatically awarded when milestones are reached.</div>
+    </div>
+</div>
+
+<!-- Rewards Catalog -->
+<div class="card" style="margin-bottom:22px;">
+    <div class="card-header">
+        <div>
+            <div class="card-title">Configurable Eco-Rewards Catalog</div>
+            <div class="card-subtitle">Redeem your verified points for vouchers, reusable gear, and sapling sponsorships</div>
+        </div>
+    </div>
+    <div class="grid-auto" id="rewardsGrid">Loading rewards...</div>
+</div>
+
+<!-- Badges & Transactions -->
+<div class="grid-2" style="margin-bottom:22px;">
+    <div class="card">
+        <div class="card-header">
+            <div class="card-title">Achievement Badges</div>
+        </div>
+        <div id="badgesList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:12px;"></div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <div class="card-title">My Redeemed Vouchers</div>
+        </div>
+        <div id="redemptionsList" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <div>
+            <div class="card-title">Points Transaction Ledger</div>
+            <div class="card-subtitle">Auditable history of all earned and redeemed points</div>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Description</th>
+                    <th>Type</th>
+                    <th>Points</th>
+                    <th>Timestamp</th>
+                </tr>
+            </thead>
+            <tbody id="txBody"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadGamification() {
+    const res = await fetch("/api/gamification");
+    if (res.status === 401) { window.location.href = "/login-page"; return; }
+    const data = await res.json();
+
+    const user = data.user;
+    document.getElementById("ptsBalance").textContent = user.eco_points;
+    document.getElementById("ptsLevelTitle").textContent = `Level ${user.level.level} • ${user.level.title}`;
+    document.getElementById("ptsLevelBar").style.width = `${user.level.progress_pct}%`;
+
+    const unlockedCount = data.achievements.filter(a => a.unlocked).length;
+    document.getElementById("ptsBadgeCount").textContent = `${unlockedCount} / ${data.achievements.length}`;
+
+    // Rewards
+    const rGrid = document.getElementById("rewardsGrid");
+    rGrid.replaceChildren();
+    data.rewards.forEach(rw => {
+        const canAfford = user.eco_points >= rw.points_cost && rw.stock > 0;
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "18px";
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span class="badge badge-green">${rw.category}</span>
+                <span style="font-size:12px; color:var(--text-muted);">Stock: ${rw.stock}</span>
+            </div>
+            <h3 style="font-size:16px; font-weight:800; margin-bottom:6px;">${rw.title}</h3>
+            <p style="font-size:13px; color:var(--text-muted); margin-bottom:14px; min-height:38px;">${rw.description}</p>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:17px; color:var(--accent-deep);">${rw.points_cost} pts</strong>
+                <button class="btn btn-primary btn-sm" ${canAfford ? "" : "disabled"} onclick="redeemReward(${rw.reward_id})">
+                    ${rw.stock <= 0 ? "Out of Stock" : (canAfford ? "Redeem" : "Need More Pts")}
+                </button>
+            </div>
+        `;
+        rGrid.appendChild(card);
+    });
+
+    // Badges
+    const bList = document.getElementById("badgesList");
+    bList.replaceChildren();
+    data.achievements.forEach(a => {
+        const el = document.createElement("div");
+        el.style.cssText = `padding:12px; border-radius:12px; border:1px solid ${a.unlocked ? '#a7f3d0' : 'var(--border)'}; background:${a.unlocked ? '#f0fdf7' : '#f8fafc'}; opacity:${a.unlocked ? 1 : 0.6};`;
+        el.innerHTML = `
+            <span class="badge" style="background:${a.unlocked ? a.badge_color : '#cbd5e1'}; color:#fff; margin-bottom:6px;">${a.unlocked ? 'Unlocked' : 'Locked'}</span>
+            <div style="font-weight:700; font-size:13.5px;">${a.title}</div>
+            <div style="font-size:12px; color:var(--text-muted);">${a.description}</div>
+        `;
+        bList.appendChild(el);
+    });
+
+    // Redemptions
+    const redList = document.getElementById("redemptionsList");
+    redList.replaceChildren();
+    if (!data.redemptions.length) {
+        redList.innerHTML = `<p style="color:var(--text-muted); font-size:13.5px;">No rewards redeemed yet.</p>`;
+    } else {
+        data.redemptions.forEach(rd => {
+            const el = document.createElement("div");
+            el.style.cssText = "padding:12px; border:1px solid var(--border); border-radius:12px; display:flex; justify-content:space-between; align-items:center; gap:10px;";
+            el.innerHTML = `
+                <div>
+                    <strong style="font-size:14px;">${rd.title}</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">${rd.created_at} • -${rd.points_spent} pts</div>
+                </div>
+                <span class="badge badge-purple" style="font-family:monospace;">${rd.redemption_code}</span>
+            `;
+            redList.appendChild(el);
+        });
+    }
+
+    // Transactions
+    const txBody = document.getElementById("txBody");
+    txBody.replaceChildren();
+    if (!data.transactions.length) {
+        txBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--text-muted);">No transactions yet.</td></tr>`;
+    } else {
+        data.transactions.forEach(t => {
+            const tr = document.createElement("tr");
+            const pos = t.points_delta >= 0;
+            tr.innerHTML = `
+                <td>${t.description}</td>
+                <td><span class="badge badge-slate">${t.tx_type}</span></td>
+                <td><strong style="color:${pos ? '#059669' : '#dc2626'};">${pos ? '+' : ''}${t.points_delta}</strong></td>
+                <td style="font-size:12.5px; color:var(--text-muted);">${t.created_at}</td>
+            `;
+            txBody.appendChild(tr);
+        });
+    }
+}
+
+async function redeemReward(rewardId) {
+    const res = await fetch(`/api/rewards/${rewardId}/redeem`, { method: "POST" });
+    const data = await res.json();
+    EcoSort.toast(data.message);
+    if (res.ok) {
+        loadGamification();
+        EcoSort.syncShell();
+    }
+}
+
+loadGamification();
+</script>
+{% endblock %}

@@ -1,0 +1,421 @@
+{% extends "base_app.html" %}
+{% set active_page = 'admin' %}
+{% block title %}Admin Console | EcoSort AI{% endblock %}
+{% block page_title %}Administrator Control Panel{% endblock %}
+{% block page_subtitle %}System-wide analytics, user governance, detection audit, local rules, challenges & rewards{% endblock %}
+
+{% block content %}
+<!-- KPIs -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Registered Users</span>
+        <div class="kpi-value" id="admUsers">0</div>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Total Waste Detections</span>
+        <div class="kpi-value" id="admDetections">0</div>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Uncertain Detections</span>
+        <div class="kpi-value" id="admUncertain">0</div>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Total Eco-Points Issued</span>
+        <div class="kpi-value" id="admPoints">0</div>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Rewards Redeemed</span>
+        <div class="kpi-value" id="admRedemptions">0</div>
+    </div>
+</div>
+
+<!-- Tabs -->
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+        <div class="tabs" style="margin:0; border:none; padding:0;">
+            <button class="tab-btn active" onclick="showAdminTab('overview', this)">Analytics & Reports</button>
+            <button class="tab-btn" onclick="showAdminTab('users', this)">Users & Leaderboard</button>
+            <button class="tab-btn" onclick="showAdminTab('detections', this)">Detection Records</button>
+            <button class="tab-btn" onclick="showAdminTab('categories', this)">Local Bin Rules</button>
+            <button class="tab-btn" onclick="showAdminTab('challenges', this)">Challenges</button>
+            <button class="tab-btn" onclick="showAdminTab('rewards', this)">Rewards</button>
+            <button class="tab-btn" onclick="showAdminTab('schedules', this)">Schedules</button>
+        </div>
+        <a href="/api/admin/export-report" class="btn btn-dark btn-sm">Export CSV Report</a>
+    </div>
+
+    <!-- Tab: Overview -->
+    <div id="tab-overview" class="adm-tab">
+        <div class="grid-2">
+            <div>
+                <h3 style="margin-bottom:10px;">Category-Wise Detections</h3>
+                <div style="height:260px;"><canvas id="admCatChart"></canvas></div>
+            </div>
+            <div>
+                <h3 style="margin-bottom:10px;">14-Day Detection Volume</h3>
+                <div style="height:260px;"><canvas id="admTrendChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab: Users -->
+    <div id="tab-users" class="adm-tab" style="display:none;">
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>ID</th><th>Name & Email</th><th>Role</th><th>Status</th><th>Scans</th><th>Eco-Points</th><th>Actions</th></tr></thead>
+                <tbody id="admUsersBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Tab: Detections -->
+    <div id="tab-detections" class="adm-tab" style="display:none;">
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Img</th><th>User</th><th>Item / Category</th><th>Conf</th><th>Bin</th><th>Points</th><th>Action</th></tr></thead>
+                <tbody id="admDetectionsBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Tab: Local Bin Rules -->
+    <div id="tab-categories" class="adm-tab" style="display:none;">
+        <div id="admCategoriesList" style="display:flex; flex-direction:column; gap:12px;"></div>
+    </div>
+
+    <!-- Tab: Challenges -->
+    <div id="tab-challenges" class="adm-tab" style="display:none;">
+        <form id="newChallengeForm" class="grid-3" style="gap:10px; margin-bottom:18px; background:var(--bg-app); padding:14px; border-radius:12px;">
+            <input class="form-control" id="chTitle" placeholder="Challenge Title" required>
+            <input class="form-control" id="chDesc" placeholder="Description" required>
+            <select class="form-control" id="chType"><option value="daily">Daily</option><option value="weekly">Weekly</option></select>
+            <select class="form-control" id="chCat">
+                <option value="any">Any Category</option>
+                <option value="plastic">Plastic</option>
+                <option value="paper">Paper</option>
+                <option value="metal">Metal</option>
+                <option value="glass">Glass</option>
+                <option value="organic">Organic / Bio</option>
+                <option value="ewaste">E-Waste / Hazardous</option>
+            </select>
+            <input class="form-control" id="chTarget" type="number" min="1" value="3" placeholder="Target Count" required>
+            <div style="display:flex; gap:8px;">
+                <input class="form-control" id="chBonus" type="number" min="5" value="30" placeholder="Bonus Pts" required>
+                <button class="btn btn-primary btn-sm" type="submit">Add</button>
+            </div>
+        </form>
+        <div id="admChallengesList" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+
+    <!-- Tab: Rewards -->
+    <div id="tab-rewards" class="adm-tab" style="display:none;">
+        <form id="newRewardForm" class="grid-3" style="gap:10px; margin-bottom:18px; background:var(--bg-app); padding:14px; border-radius:12px;">
+            <input class="form-control" id="rwTitle" placeholder="Reward Title" required>
+            <input class="form-control" id="rwDesc" placeholder="Description" required>
+            <input class="form-control" id="rwCat" placeholder="Category (e.g. Voucher)" value="Voucher" required>
+            <input class="form-control" id="rwCost" type="number" min="10" value="100" placeholder="Points Cost" required>
+            <input class="form-control" id="rwStock" type="number" min="1" value="20" placeholder="Stock" required>
+            <button class="btn btn-primary btn-sm" type="submit">Create Reward</button>
+        </form>
+        <div id="admRewardsList" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+
+    <!-- Tab: Schedules -->
+    <div id="tab-schedules" class="adm-tab" style="display:none;">
+        <form id="newSchedForm" class="grid-3" style="gap:10px; margin-bottom:18px; background:var(--bg-app); padding:14px; border-radius:12px;">
+            <input class="form-control" id="scZone" placeholder="Zone Name" required>
+            <input class="form-control" id="scType" placeholder="Waste Type" required>
+            <input class="form-control" id="scBin" placeholder="Bin Name (e.g. BLUE BIN)" required>
+            <input class="form-control" id="scDays" placeholder="Days (e.g. Mon, Wed)" required>
+            <input class="form-control" id="scTime" placeholder="Time Window" required>
+            <div style="display:flex; gap:8px;">
+                <input class="form-control" id="scLoc" placeholder="Drop-off Location" required>
+                <button class="btn btn-primary btn-sm" type="submit">Add</button>
+            </div>
+        </form>
+        <div id="admSchedulesList" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let admCatChart = null;
+let admTrendChart = null;
+
+function showAdminTab(name, btn) {
+    document.querySelectorAll(".adm-tab").forEach(el => el.style.display = "none");
+    document.getElementById("tab-" + name).style.display = "block";
+    btn.parentElement.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+}
+
+async function loadAdminAll() {
+    const ovRes = await fetch("/api/admin/overview");
+    if (ovRes.status === 403) { window.location.href = "/admin/login"; return; }
+    const ov = await ovRes.json();
+
+    document.getElementById("admUsers").textContent = ov.kpis.total_users;
+    document.getElementById("admDetections").textContent = ov.kpis.total_detections;
+    document.getElementById("admUncertain").textContent = ov.kpis.uncertain_count;
+    document.getElementById("admPoints").textContent = ov.kpis.total_points;
+    document.getElementById("admRedemptions").textContent = ov.kpis.total_redemptions;
+
+    const cCtx = document.getElementById("admCatChart").getContext("2d");
+    if (admCatChart) admCatChart.destroy();
+    admCatChart = new Chart(cCtx, {
+        type: "bar",
+        data: {
+            labels: ov.category_stats.map(c => c.waste_category),
+            datasets: [{ label: "Detections", data: ov.category_stats.map(c => c.count), backgroundColor: "#10b981", borderRadius: 6 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+    });
+
+    const tCtx = document.getElementById("admTrendChart").getContext("2d");
+    if (admTrendChart) admTrendChart.destroy();
+    admTrendChart = new Chart(tCtx, {
+        type: "line",
+        data: {
+            labels: ov.daily_trend.map(d => d.date),
+            datasets: [{ label: "Daily Scans", data: ov.daily_trend.map(d => d.count), borderColor: "#059669", backgroundColor: "rgba(16,185,129,0.15)", fill: true, tension: 0.3 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+    });
+
+    loadAdminUsers();
+    loadAdminDetections();
+    loadAdminCategories();
+    loadAdminChallenges();
+    loadAdminRewards();
+    loadAdminSchedules();
+}
+
+async function loadAdminUsers() {
+    const rows = await (await fetch("/api/admin/users")).json();
+    const tbody = document.getElementById("admUsersBody");
+    tbody.replaceChildren();
+    rows.forEach(u => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td>#${u.student_id}</td>
+            <td><strong>${u.name}</strong><br><span style="font-size:12px; color:var(--text-muted);">${u.email}</span></td>
+            <td><span class="badge ${u.role === 'admin' ? 'badge-purple' : 'badge-slate'}">${u.role}</span></td>
+            <td><span class="badge ${u.status === 'active' ? 'badge-green' : 'badge-red'}">${u.status}</span></td>
+            <td>${u.scan_count}</td>
+            <td><strong>${u.eco_points}</strong></td>
+            <td style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn btn-secondary btn-sm" onclick="toggleUserStatus(${u.student_id}, '${u.status === 'active' ? 'suspended' : 'active'}')">${u.status === 'active' ? 'Suspend' : 'Activate'}</button>
+                <button class="btn btn-secondary btn-sm" onclick="bonusUserPoints(${u.student_id})">+10 Pts</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function toggleUserStatus(id, status) {
+    await fetch(`/api/admin/users/${id}`, { method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ status }) });
+    EcoSort.toast("User status updated");
+    loadAdminUsers();
+}
+
+async function bonusUserPoints(id) {
+    await fetch(`/api/admin/users/${id}`, { method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ points_delta: 10, reason: "Admin verification bonus" }) });
+    EcoSort.toast("+10 points granted");
+    loadAdminUsers();
+}
+
+async function loadAdminDetections() {
+    const rows = await (await fetch("/api/admin/detections")).json();
+    const tbody = document.getElementById("admDetectionsBody");
+    tbody.replaceChildren();
+    rows.forEach(r => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td><img src="${r.image_url || ''}" style="width:44px; height:44px; object-fit:cover; border-radius:8px;"></td>
+            <td>${r.student_name || 'User #' + r.student_id}</td>
+            <td><strong>${r.detected_item || r.waste_category}</strong><br><span style="font-size:12px; color:var(--text-muted);">${r.waste_category}</span></td>
+            <td>${Number(r.confidence || 0).toFixed(1)}%</td>
+            <td>${r.bin_name || '-'}</td>
+            <td>+${r.points_awarded || 0}</td>
+            <td><button class="btn btn-danger btn-sm" onclick="adminDeleteRec(${r.record_id})">Delete</button></td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function adminDeleteRec(id) {
+    await fetch(`/api/history/record/${id}`, { method: "DELETE" });
+    EcoSort.toast("Detection deleted");
+    loadAdminDetections();
+}
+
+async function loadAdminCategories() {
+    const rows = await (await fetch("/api/categories")).json();
+    const box = document.getElementById("admCategoriesList");
+    box.replaceChildren();
+    rows.forEach(c => {
+        const row = document.createElement("div");
+        row.style.cssText = "padding:14px; border:1px solid var(--border); border-radius:12px; display:grid; grid-template-columns:1.1fr 1fr 1fr 1.6fr 90px auto; gap:10px; align-items:center;";
+        row.innerHTML = `
+            <strong>${c.name}</strong>
+            <input class="form-control" id="catBin-${c.category_id}" value="${c.bin_name}">
+            <input class="form-control" id="catCol-${c.category_id}" value="${c.bin_color}">
+            <input class="form-control" id="catNote-${c.category_id}" value="${c.local_rule_notes || ''}" placeholder="Local rule note">
+            <input class="form-control" type="number" id="catPts-${c.category_id}" value="${c.points_value}">
+            <button class="btn btn-primary btn-sm" onclick="saveCategoryRule(${c.category_id}, \`${(c.disposal_instructions || '').replace(/`/g, '')}\`)">Save</button>
+        `;
+        box.appendChild(row);
+    });
+}
+
+async function saveCategoryRule(id, instructions) {
+    await fetch(`/api/admin/categories/${id}`, {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            bin_name: document.getElementById(`catBin-${id}`).value,
+            bin_color: document.getElementById(`catCol-${id}`).value,
+            local_rule_notes: document.getElementById(`catNote-${id}`).value,
+            points_value: document.getElementById(`catPts-${id}`).value,
+            disposal_instructions: instructions
+        })
+    });
+    EcoSort.toast("Local disposal rule saved!");
+}
+
+async function loadAdminChallenges() {
+    const rows = await (await fetch("/api/admin/challenges")).json();
+    const box = document.getElementById("admChallengesList");
+    box.replaceChildren();
+    rows.forEach(ch => {
+        const div = document.createElement("div");
+        div.style.cssText = "padding:12px; border:1px solid var(--border); border-radius:10px; display:flex; justify-content:space-between; align-items:center; gap:10px;";
+        div.innerHTML = `
+            <div><strong>${ch.title}</strong> (${ch.challenge_type} • ${ch.target_category} x${ch.target_count} • +${ch.bonus_points} pts)<br><span style="font-size:12px; color:var(--text-muted);">${ch.description}</span></div>
+            <div style="display:flex; gap:8px;">
+                <button class="btn btn-secondary btn-sm" onclick="toggleChallenge(${ch.challenge_id}, ${!ch.is_active})">${ch.is_active ? 'Disable' : 'Enable'}</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteChallenge(${ch.challenge_id})">Delete</button>
+            </div>
+        `;
+        box.appendChild(div);
+    });
+}
+
+document.getElementById("newChallengeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await fetch("/api/admin/challenges", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            title: document.getElementById("chTitle").value,
+            description: document.getElementById("chDesc").value,
+            challenge_type: document.getElementById("chType").value,
+            target_category: document.getElementById("chCat").value,
+            target_count: document.getElementById("chTarget").value,
+            bonus_points: document.getElementById("chBonus").value
+        })
+    });
+    e.target.reset();
+    EcoSort.toast("Challenge created!");
+    loadAdminChallenges();
+});
+
+async function toggleChallenge(id, active) {
+    await fetch(`/api/admin/challenges/${id}`, { method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ is_active: active }) });
+    loadAdminChallenges();
+}
+
+async function deleteChallenge(id) {
+    await fetch(`/api/admin/challenges/${id}`, { method: "DELETE" });
+    loadAdminChallenges();
+}
+
+async function loadAdminRewards() {
+    const rows = await (await fetch("/api/admin/rewards")).json();
+    const box = document.getElementById("admRewardsList");
+    box.replaceChildren();
+    rows.forEach(rw => {
+        const div = document.createElement("div");
+        div.style.cssText = "padding:12px; border:1px solid var(--border); border-radius:10px; display:flex; justify-content:space-between; align-items:center; gap:10px;";
+        div.innerHTML = `
+            <div><strong>${rw.title}</strong> • ${rw.points_cost} pts • Stock: ${rw.stock}</div>
+            <div style="display:flex; gap:8px;">
+                <button class="btn btn-secondary btn-sm" onclick="toggleReward(${rw.reward_id}, ${!rw.is_active})">${rw.is_active ? 'Disable' : 'Enable'}</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteReward(${rw.reward_id})">Delete</button>
+            </div>
+        `;
+        box.appendChild(div);
+    });
+}
+
+document.getElementById("newRewardForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await fetch("/api/admin/rewards", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            title: document.getElementById("rwTitle").value,
+            description: document.getElementById("rwDesc").value,
+            category: document.getElementById("rwCat").value,
+            points_cost: document.getElementById("rwCost").value,
+            stock: document.getElementById("rwStock").value
+        })
+    });
+    e.target.reset();
+    EcoSort.toast("Reward created!");
+    loadAdminRewards();
+});
+
+async function toggleReward(id, active) {
+    await fetch(`/api/admin/rewards/${id}`, { method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ is_active: active }) });
+    loadAdminRewards();
+}
+
+async function deleteReward(id) {
+    await fetch(`/api/admin/rewards/${id}`, { method: "DELETE" });
+    loadAdminRewards();
+}
+
+async function loadAdminSchedules() {
+    const rows = await (await fetch("/api/admin/schedules")).json();
+    const box = document.getElementById("admSchedulesList");
+    box.replaceChildren();
+    rows.forEach(s => {
+        const div = document.createElement("div");
+        div.style.cssText = "padding:12px; border:1px solid var(--border); border-radius:10px; display:flex; justify-content:space-between; align-items:center; gap:10px;";
+        div.innerHTML = `
+            <div><strong>${s.waste_type}</strong> (${s.zone_name}) • ${s.collection_days} ${s.time_window} • ${s.drop_off_location}</div>
+            <button class="btn btn-danger btn-sm" onclick="deleteSchedule(${s.schedule_id})">Delete</button>
+        `;
+        box.appendChild(div);
+    });
+}
+
+document.getElementById("newSchedForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await fetch("/api/admin/schedules", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            zone_name: document.getElementById("scZone").value,
+            waste_type: document.getElementById("scType").value,
+            bin_name: document.getElementById("scBin").value,
+            collection_days: document.getElementById("scDays").value,
+            time_window: document.getElementById("scTime").value,
+            drop_off_location: document.getElementById("scLoc").value
+        })
+    });
+    e.target.reset();
+    EcoSort.toast("Schedule added!");
+    loadAdminSchedules();
+});
+
+async function deleteSchedule(id) {
+    await fetch(`/api/admin/schedules/${id}`, { method: "DELETE" });
+    loadAdminSchedules();
+}
+
+loadAdminAll();
+</script>
+{% endblock %}

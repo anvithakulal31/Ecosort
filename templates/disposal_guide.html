@@ -1,0 +1,158 @@
+{% extends "base_app.html" %}
+{% set active_page = 'guide' %}
+{% block title %}Smart Disposal Guide | EcoSort AI{% endblock %}
+{% block page_title %}Smart Waste Disposal Guide{% endblock %}
+{% block page_subtitle %}Color-coded waste bins, separation protocols, and configurable local collection rules{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom:22px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;" id="binFilterBar">
+            <button class="tab-btn active" onclick="filterGuide('all', this)">All Bins (10)</button>
+            <button class="tab-btn" onclick="filterGuide('green', this)">Green Bin (Wet/Bio)</button>
+            <button class="tab-btn" onclick="filterGuide('blue', this)">Blue Bin (Dry Recyclable)</button>
+            <button class="tab-btn" onclick="filterGuide('purple', this)">E-Waste Drop-Off</button>
+            <button class="tab-btn" onclick="filterGuide('red', this)">Red Bin (Hazardous)</button>
+            <button class="tab-btn" onclick="filterGuide('slate', this)">General Non-Recyclable</button>
+        </div>
+        <input type="text" id="guideSearch" class="form-control" placeholder="Search items (e.g. battery, bottle, peel)..." style="max-width:290px;" oninput="renderGuideCards()">
+    </div>
+</div>
+
+<div class="grid-auto" id="guideGrid">
+    <div class="card">Loading smart disposal categories...</div>
+</div>
+
+<!-- Category Detail Modal -->
+<div class="modal-backdrop" id="guideModal">
+    <div class="modal-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+            <span class="bin-pill" id="mBinPill">BIN</span>
+            <button class="btn btn-secondary btn-sm" onclick="closeGuideModal()">Close</button>
+        </div>
+        <h2 id="mTitle" style="font-size:22px; font-weight:800; margin-bottom:6px;"></h2>
+        <div style="display:flex; gap:8px; margin-bottom:16px;" id="mBadges"></div>
+
+        <div style="display:flex; flex-direction:column; gap:12px; font-size:14px;">
+            <div style="background:var(--bg-app); padding:12px 14px; border-radius:10px;">
+                <strong>Common Waste Examples</strong>
+                <p id="mExamples" style="color:var(--text-muted); margin-top:4px;"></p>
+            </div>
+            <div style="background:var(--bg-app); padding:12px 14px; border-radius:10px;">
+                <strong>Where It Belongs</strong>
+                <p id="mWhere" style="color:var(--text-muted); margin-top:4px;"></p>
+            </div>
+            <div style="background:var(--bg-app); padding:12px 14px; border-radius:10px;">
+                <strong>How to Separate Properly</strong>
+                <p id="mSeparate" style="color:var(--text-muted); margin-top:4px;"></p>
+            </div>
+            <div style="background:#eff6ff; padding:12px 14px; border-radius:10px; border:1px solid #bfdbfe;">
+                <strong style="color:#1e40af;">Recycling Possibilities</strong>
+                <p id="mRecycling" style="color:#1e3a8a; margin-top:4px;"></p>
+            </div>
+            <div style="background:#f0fdf4; padding:12px 14px; border-radius:10px; border:1px solid #bbf7d0;">
+                <strong style="color:#166534;">Environmental Benefits</strong>
+                <p id="mBenefits" style="color:#14532d; margin-top:4px;"></p>
+            </div>
+            <div style="background:#fefce8; padding:12px 14px; border-radius:10px; border:1px solid #fde047;">
+                <strong style="color:#854d0e;">Local Collection Rule Note</strong>
+                <p id="mLocalNote" style="color:#713f12; margin-top:4px;"></p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allCategories = [];
+let activeBinFilter = "all";
+
+async function loadGuide() {
+    const res = await fetch("/api/categories");
+    allCategories = await res.json();
+    renderGuideCards();
+}
+
+function filterGuide(colorKey, btn) {
+    activeBinFilter = colorKey;
+    document.querySelectorAll("#binFilterBar .tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderGuideCards();
+}
+
+function renderGuideCards() {
+    const q = document.getElementById("guideSearch").value.trim().toLowerCase();
+    const grid = document.getElementById("guideGrid");
+    grid.replaceChildren();
+
+    const filtered = allCategories.filter(cat => {
+        const cName = (cat.bin_color || "").toLowerCase();
+        if (activeBinFilter !== "all") {
+            if (activeBinFilter === "green" && !cName.includes("green") && !cName.includes("teal")) return false;
+            if (activeBinFilter === "blue" && !cName.includes("blue")) return false;
+            if (activeBinFilter === "purple" && !cName.includes("purple")) return false;
+            if (activeBinFilter === "red" && !cName.includes("red")) return false;
+            if (activeBinFilter === "slate" && !cName.includes("slate") && !cName.includes("black")) return false;
+        }
+        if (q) {
+            const hay = `${cat.name} ${cat.examples} ${cat.bin_name} ${cat.disposal_instructions}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    if (!filtered.length) {
+        grid.innerHTML = `<div class="card">No categories match your filter.</div>`;
+        return;
+    }
+
+    filtered.forEach(cat => {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.cursor = "pointer";
+        card.style.borderTop = `5px solid ${cat.bin_hex}`;
+        card.onclick = () => openGuideModal(cat);
+
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <span class="bin-pill" style="background:${cat.bin_hex}; font-size:12px; padding:5px 11px;">${cat.bin_name}</span>
+                <span class="badge badge-slate">+${cat.points_value} pts</span>
+            </div>
+            <h3 style="font-size:18px; font-weight:800; margin-bottom:6px;">${cat.name}</h3>
+            <p style="font-size:13px; color:var(--text-muted); margin-bottom:12px;">${cat.examples}</p>
+            <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border); font-size:12.5px;">
+                <span class="badge ${cat.is_recyclable ? 'badge-green' : 'badge-red'}">${cat.is_recyclable ? 'Recyclable' : 'Non-Recyclable'}</span>
+                <strong style="color:var(--accent-deep);">View Full Guide →</strong>
+            </div>
+        `;
+        grid.appendChild(card);
+    });
+}
+
+function openGuideModal(cat) {
+    const pill = document.getElementById("mBinPill");
+    pill.textContent = cat.bin_name;
+    pill.style.background = cat.bin_hex;
+    document.getElementById("mTitle").textContent = cat.name;
+    document.getElementById("mBadges").innerHTML = `
+        <span class="badge ${cat.is_recyclable ? 'badge-green' : 'badge-red'}">${cat.is_recyclable ? 'Recyclable' : 'Not Recyclable'}</span>
+        <span class="badge ${cat.is_reusable ? 'badge-teal' : 'badge-slate'}">${cat.is_reusable ? 'Reusable' : 'Single-Use / Dispose'}</span>
+        <span class="badge badge-amber">+${cat.points_value} Eco-Points per verified scan</span>
+    `;
+    document.getElementById("mExamples").textContent = cat.examples;
+    document.getElementById("mWhere").textContent = cat.where_it_belongs;
+    document.getElementById("mSeparate").textContent = cat.separation_steps;
+    document.getElementById("mRecycling").textContent = cat.recycling_possibilities;
+    document.getElementById("mBenefits").textContent = cat.environmental_benefits;
+    document.getElementById("mLocalNote").textContent = cat.local_rule_notes || "Follow standard municipal segregation rules.";
+    document.getElementById("guideModal").classList.add("open");
+}
+
+function closeGuideModal() {
+    document.getElementById("guideModal").classList.remove("open");
+}
+
+loadGuide();
+</script>
+{% endblock %}

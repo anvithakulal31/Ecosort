@@ -1,0 +1,62 @@
+{% extends "base_app.html" %}
+{% set active_page = 'leaderboard' %}
+{% block title %}Community Leaderboard | EcoSort AI{% endblock %}
+{% block page_title %}Community Eco Leaderboard{% endblock %}
+{% block page_subtitle %}Verified rankings based on authentic points, sorted detections, and earned badges{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <div>
+            <div class="card-title">Top Eco Contributors</div>
+            <div class="card-subtitle">Only active accounts and verified non-uncertain scans are counted</div>
+        </div>
+        <a href="/detect" class="btn btn-primary btn-sm">Climb the Ranks</a>
+    </div>
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Rank</th>
+                    <th>Member</th>
+                    <th>Level</th>
+                    <th>Verified Scans</th>
+                    <th>Badges</th>
+                    <th>Eco-Points</th>
+                </tr>
+            </thead>
+            <tbody id="leaderBody">
+                <tr><td colspan="6" style="text-align:center; color:var(--text-muted);">Loading leaderboard...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadLeaderboard() {
+    const res = await fetch("/api/gamification");
+    if (res.status === 401) { window.location.href = "/login-page"; return; }
+    const data = await res.json();
+    const tbody = document.getElementById("leaderBody");
+    tbody.replaceChildren();
+
+    data.leaderboard.forEach(row => {
+        const isMe = data.user.student_id === row.student_id;
+        const tr = document.createElement("tr");
+        if (isMe) tr.style.background = "#ecfdf5";
+        tr.innerHTML = `
+            <td><strong style="font-size:15px;">#${row.rank}</strong></td>
+            <td><strong>${row.name}</strong> ${isMe ? '<span class="badge badge-green">You</span>' : ''}</td>
+            <td><span class="badge badge-teal">Lv.${row.level.level} • ${row.level.title}</span></td>
+            <td>${row.verified_scans}</td>
+            <td>${row.badge_count}</td>
+            <td><strong style="color:var(--accent-deep); font-size:15px;">${row.eco_points} pts</strong></td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+loadLeaderboard();
+</script>
+{% endblock %}

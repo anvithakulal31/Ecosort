@@ -1,0 +1,67 @@
+{% extends "base_app.html" %}
+{% set active_page = 'collections' %}
+{% block title %}Collection Schedules | EcoSort AI{% endblock %}
+{% block page_title %}Smart Waste Collection Schedules{% endblock %}
+{% block page_subtitle %}Zone-wise collection days, drop-off locations, and facility timings configured by administrators{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom:20px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <input type="text" id="schedSearch" class="form-control" placeholder="Filter by zone, waste type, or bin..." style="max-width:340px;" oninput="renderSchedules()">
+        <a href="/disposal-guide" class="btn btn-secondary btn-sm">Open Disposal Guide</a>
+    </div>
+</div>
+
+<div class="grid-auto" id="schedulesGrid">
+    <div class="card">Loading collection schedules...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let schedulesList = [];
+
+async function loadSchedules() {
+    const res = await fetch("/api/collections");
+    schedulesList = await res.json();
+    renderSchedules();
+}
+
+function renderSchedules() {
+    const q = document.getElementById("schedSearch").value.trim().toLowerCase();
+    const grid = document.getElementById("schedulesGrid");
+    grid.replaceChildren();
+
+    const filtered = schedulesList.filter(s =>
+        !q || `${s.zone_name} ${s.waste_type} ${s.bin_name} ${s.drop_off_location}`.toLowerCase().includes(q)
+    );
+
+    if (!filtered.length) {
+        grid.innerHTML = `<div class="card">No matching collection schedules found.</div>`;
+        return;
+    }
+
+    filtered.forEach(s => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const badgeCls = EcoSort.binBadgeClass(s.bin_name);
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <span class="badge ${badgeCls}">${s.bin_name}</span>
+                <span style="font-size:12px; color:var(--text-muted);">${s.collection_days}</span>
+            </div>
+            <h3 style="font-size:17px; font-weight:800; margin-bottom:4px;">${s.waste_type}</h3>
+            <div style="font-size:13.5px; color:var(--accent-deep); font-weight:600; margin-bottom:10px;">${s.zone_name}</div>
+            <div style="font-size:13px; color:var(--text-main); display:flex; flex-direction:column; gap:5px;">
+                <div><strong>Time Window:</strong> ${s.time_window}</div>
+                <div><strong>Drop-Off Location:</strong> ${s.drop_off_location}</div>
+            </div>
+            <p style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border); font-size:12.5px; color:var(--text-muted);">${s.notes || ''}</p>
+        `;
+        grid.appendChild(card);
+    });
+}
+
+loadSchedules();
+</script>
+{% endblock %}

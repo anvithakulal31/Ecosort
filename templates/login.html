@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Member Login | EcoSort AI</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<div class="auth-split">
+    <div class="auth-banner">
+        <div>
+            <a href="/" style="color:#a7f3d0; font-weight:700; font-size:16px;">♻ EcoSort AI</a>
+            <h1 style="font-size:38px; line-height:1.15; margin-top:44px; margin-bottom:16px;">Turn Everyday Waste Into Verified Sustainability Impact.</h1>
+            <p style="color:#b7ded0; max-width:440px;">Sign in to access your Smart AI Camera Scanner, track your Eco-Points, join daily challenges, and chat with the AI Recycling Assistant.</p>
+        </div>
+        <div style="font-size:13px; color:#7cd4b2;">
+            Protected with hashed credentials & server-side sessions.
+        </div>
+    </div>
+
+    <div class="auth-panel">
+        <div class="auth-card">
+            <h2 style="font-size:24px; font-weight:800; margin-bottom:6px;">Welcome Back</h2>
+            <p style="color:var(--text-muted); font-size:14px; margin-bottom:22px;">Login to your EcoSort AI account</p>
+
+            <form id="loginForm">
+                <div class="form-group">
+                    <label class="form-label" for="email">Email Address</label>
+                    <input class="form-control" id="email" type="email" placeholder="you@example.com" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="password">Password</label>
+                    <input class="form-control" id="password" type="password" placeholder="Enter your password" required>
+                </div>
+                <button class="btn btn-primary" style="width:100%;" type="submit" id="loginBtn">Sign In to Dashboard</button>
+            </form>
+
+            <p id="message" style="margin-top:14px; font-size:13.5px; font-weight:600; min-height:20px;"></p>
+
+            <div style="margin-top:18px; padding-top:16px; border-top:1px solid var(--border); font-size:13.5px; display:flex; flex-direction:column; gap:8px;">
+                <span>New member? <a href="/register-page" style="font-weight:600;">Create an account</a></span>
+                <span>Administrator? <a href="/admin/login" style="font-weight:600;">Admin Portal Login</a></span>
+                <a href="/" style="color:var(--text-muted);">← Back to Home</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.getElementById("loginForm").addEventListener("submit", async function(e) {
+    e.preventDefault();
+    const btn = document.getElementById("loginBtn");
+    const msg = document.getElementById("message");
+    btn.disabled = true;
+    msg.textContent = "Verifying credentials...";
+    msg.style.color = "var(--text-muted)";
+
+    try {
+        const response = await fetch("/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                email: document.getElementById("email").value,
+                password: document.getElementById("password").value
+            })
+        });
+        const result = await response.json();
+        msg.textContent = result.message;
+
+        if (response.ok) {
+            msg.style.color = "#059669";
+            sessionStorage.setItem("student_id", result.student_id);
+            sessionStorage.setItem("student_name", result.name);
+            setTimeout(() => window.location.href = result.role === "admin" ? "/admin" : "/dashboard", 600);
+        } else {
+            msg.style.color = "#dc2626";
+            btn.disabled = false;
+        }
+    } catch (err) {
+        msg.textContent = "Unable to connect to server.";
+        msg.style.color = "#dc2626";
+        btn.disabled = false;
+    }
+});
+</script>
+</body>
+</html>

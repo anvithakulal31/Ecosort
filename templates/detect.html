@@ -1,0 +1,419 @@
+{% extends "base_app.html" %}
+{% set active_page = 'detect' %}
+{% block title %}Smart AI Camera Detection | EcoSort AI{% endblock %}
+{% block page_title %}Smart Camera Waste Detection{% endblock %}
+{% block page_subtitle %}Capture with your live camera or upload an image for real-time AI classification{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="align-items:start;">
+    <!-- Left Column: Camera + Upload Studio -->
+    <div class="card">
+        <div class="tabs">
+            <button class="tab-btn active" id="modeCameraBtn" onclick="setMode('camera')">Live Camera Capture</button>
+            <button class="tab-btn" id="modeUploadBtn" onclick="setMode('upload')">Upload From Device</button>
+        </div>
+
+        <!-- Live Camera Mode -->
+        <div id="cameraPanel">
+            <div style="position:relative; background:#081c15; border-radius:14px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; margin-bottom:14px;">
+                <video id="cameraVideo" autoplay playsinline muted style="width:100%; height:100%; object-fit:cover; display:none;"></video>
+                <canvas id="captureCanvas" style="display:none;"></canvas>
+                <img id="capturedPreview" alt="Captured waste frame" style="width:100%; height:100%; object-fit:contain; display:none;">
+                <div id="cameraPlaceholder" style="color:#a7f3d0; text-align:center; padding:24px;">
+                    <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="margin-bottom:10px;"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                    <p style="font-size:14px; font-weight:600; color:#fff;">Camera Preview Ready</p>
+                    <p style="font-size:12.5px; color:#9fd2bf; margin-top:4px;">Click "Open Camera" below and allow browser camera access.</p>
+                </div>
+            </div>
+
+            <div id="cameraErrorBox" style="display:none; background:#fee2e2; color:#991b1b; padding:12px 14px; border-radius:10px; font-size:13px; margin-bottom:12px;"></div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="btn btn-primary" id="startCameraBtn" onclick="startCamera()">Open Camera</button>
+                <button class="btn btn-dark" id="switchCameraBtn" onclick="switchCamera()" style="display:none;">Flip Camera</button>
+                <button class="btn btn-primary" id="capturePhotoBtn" onclick="captureSnapshot()" style="display:none;">Capture Photo</button>
+                <button class="btn btn-secondary" id="retakeBtn" onclick="retakeCamera()" style="display:none;">Retake</button>
+                <button class="btn btn-secondary" id="stopCameraBtn" onclick="stopCamera()" style="display:none;">Close Camera</button>
+            </div>
+        </div>
+
+        <!-- Upload Mode -->
+        <div id="uploadPanel" style="display:none;">
+            <label id="dropZone" for="imageInput" style="display:flex; flex-direction:column; align-items:center; justify-content:center; border:2px dashed var(--border-strong); border-radius:16px; padding:34px 20px; background:var(--bg-app); cursor:pointer; text-align:center; transition:border-color 0.2s;">
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="1.8" style="margin-bottom:10px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+                <strong style="font-size:15px;">Click to select or drag & drop a waste image</strong>
+                <span style="font-size:12.5px; color:var(--text-muted); margin-top:4px;">Supports JPG, PNG, WEBP up to 10 MB</span>
+                <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp" style="display:none;">
+            </label>
+            <div style="margin-top:14px; text-align:center;">
+                <img id="uploadPreview" alt="Selected upload preview" style="display:none; max-height:290px; max-width:100%; border-radius:12px; border:1px solid var(--border); margin:0 auto;">
+            </div>
+        </div>
+
+        <div style="margin-top:18px; padding-top:16px; border-top:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <span style="font-size:12.5px; color:var(--text-muted);" id="readyStatus">Capture or select an image to begin AI analysis.</span>
+            <button class="btn btn-primary" id="analyzeBtn" onclick="analyzeWaste()" disabled>Analyze With EcoSort AI</button>
+        </div>
+    </div>
+
+    <!-- Right Column: 8-Point Detection Results -->
+    <div class="card" id="resultCard">
+        <div class="card-header">
+            <div>
+                <div class="card-title">AI Analysis & Disposal Output</div>
+                <div class="card-subtitle">Dual-model TensorFlow recognition across 10 waste streams</div>
+            </div>
+            <span class="badge badge-slate" id="modelBadge">Waiting for input</span>
+        </div>
+
+        <div id="resultEmpty" style="text-align:center; padding:44px 16px; color:var(--text-muted);">
+            <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:10px; opacity:0.65;"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <p style="font-size:14px;">Once analyzed, this panel displays the image preview, detected item name, waste category, confidence score, bin color, disposal instructions, recyclability/reusability, and environmental impact.</p>
+        </div>
+
+        <div id="resultLoaded" style="display:none;">
+            <!-- Uncertainty Alert (if low confidence) -->
+            <div id="uncertainBanner" style="display:none; background:#fef3c7; border:1px solid #fcd34d; color:#92400e; padding:14px; border-radius:12px; margin-bottom:16px;">
+                <strong style="display:block; margin-bottom:4px;">Uncertain Prediction — Please Verify</strong>
+                <p style="font-size:13px; margin-bottom:10px;">Confidence is below threshold, so we will not claim this guess is accurate. Capture a clearer, well-lit photo OR manually select the correct category below:</p>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <select id="manualCategorySelect" class="form-control" style="max-width:260px; padding:8px 10px;">
+                        {% for cat in categories %}
+                        <option value="{{ cat }}">{{ cat }}</option>
+                        {% endfor %}
+                    </select>
+                    <button class="btn btn-dark btn-sm" onclick="confirmManualCategory()">Confirm Category</button>
+                </div>
+            </div>
+
+            <!-- Duplicate Alert -->
+            <div id="duplicateBanner" style="display:none; background:#e0f2fe; border:1px solid #7dd3fc; color:#075985; padding:12px 14px; border-radius:12px; margin-bottom:16px; font-size:13px;">
+                <strong>Duplicate Image Detected:</strong> Classification is shown, but 0 points were awarded to keep rewards fair.
+            </div>
+
+            <!-- 1. Image + 2. Detected Name + 3. Category + 4. Confidence -->
+            <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--border);">
+                <img id="resImage" src="" alt="Analyzed waste" style="width:110px; height:110px; object-fit:cover; border-radius:12px; border:1px solid var(--border);">
+                <div style="flex:1; min-width:200px;">
+                    <div style="font-size:12px; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); font-weight:700;">Detected Waste Item</div>
+                    <h2 id="resItemName" style="font-size:21px; font-weight:800; margin:2px 0 6px;">-</h2>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                        <span class="badge badge-green" id="resCategoryBadge">-</span>
+                        <span class="badge badge-slate" id="resConfidenceBadge">Confidence: -%</span>
+                    </div>
+                    <div class="progress-track" style="margin-top:10px; height:8px;">
+                        <div class="progress-fill" id="resConfBar" style="width:0%;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 5. Correct Disposal Bin + 7. Recycle / Reuse -->
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                <div>
+                    <div style="font-size:12px; color:var(--text-muted); font-weight:600; margin-bottom:5px;">Recommended Disposal Bin</div>
+                    <span class="bin-pill" id="resBinPill">-</span>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <span class="badge" id="resRecyclableBadge">-</span>
+                    <span class="badge" id="resReusableBadge">-</span>
+                </div>
+            </div>
+
+            <!-- 6. Instructions & 8. Environmental Impact -->
+            <div style="display:flex; flex-direction:column; gap:12px;">
+                <div style="background:var(--bg-app); padding:13px 15px; border-radius:12px; border:1px solid var(--border);">
+                    <strong style="font-size:13px; display:block; margin-bottom:3px;">How to Dispose & Separate</strong>
+                    <p id="resInstructions" style="font-size:13.5px; color:var(--text-main);"></p>
+                    <p id="resSeparation" style="font-size:12.5px; color:var(--text-muted); margin-top:4px;"></p>
+                </div>
+
+                <div style="background:#f0fdf4; padding:13px 15px; border-radius:12px; border:1px solid #bbf7d0;">
+                    <strong style="font-size:13px; display:block; margin-bottom:3px; color:#166534;">Environmental Impact</strong>
+                    <p id="resImpact" style="font-size:13.5px; color:#14532d;"></p>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-sidebar); color:#fff; padding:14px 16px; border-radius:12px;">
+                    <div>
+                        <span style="font-size:12px; color:#9fd2bf; display:block;">Points Awarded</span>
+                        <strong style="font-size:20px; color:#34d399;" id="resPointsEarned">+0 Eco-Points</strong>
+                    </div>
+                    <div style="text-align:right;">
+                        <span style="font-size:12px; color:#9fd2bf; display:block;">Total Balance</span>
+                        <strong style="font-size:18px;" id="resTotalPoints">0 pts</strong>
+                    </div>
+                </div>
+
+                <div id="resCandidatesWrap" style="font-size:12.5px; color:var(--text-muted);"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentMode = "camera";
+let mediaStream = null;
+let facingMode = "environment";
+let capturedBlob = null;
+let selectedFile = null;
+let activeRecordId = null;
+
+function setMode(mode) {
+    currentMode = mode;
+    document.getElementById("modeCameraBtn").classList.toggle("active", mode === "camera");
+    document.getElementById("modeUploadBtn").classList.toggle("active", mode === "upload");
+    document.getElementById("cameraPanel").style.display = mode === "camera" ? "block" : "none";
+    document.getElementById("uploadPanel").style.display = mode === "upload" ? "block" : "none";
+    if (mode === "upload") stopCamera();
+    updateReadyState();
+}
+
+function updateReadyState() {
+    const btn = document.getElementById("analyzeBtn");
+    const status = document.getElementById("readyStatus");
+    if (currentMode === "camera" && capturedBlob) {
+        btn.disabled = false;
+        status.textContent = "Captured photo ready for AI analysis.";
+    } else if (currentMode === "upload" && selectedFile) {
+        btn.disabled = false;
+        status.textContent = `Selected: ${selectedFile.name}`;
+    } else {
+        btn.disabled = true;
+        status.textContent = "Capture or select an image to begin AI analysis.";
+    }
+}
+
+async function startCamera() {
+    const errBox = document.getElementById("cameraErrorBox");
+    errBox.style.display = "none";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        errBox.textContent = "Camera API is not supported in this browser or context (requires localhost or HTTPS). Use 'Upload From Device' instead.";
+        errBox.style.display = "block";
+        return;
+    }
+
+    stopCamera();
+    capturedBlob = null;
+    document.getElementById("capturedPreview").style.display = "none";
+
+    try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+        });
+        const video = document.getElementById("cameraVideo");
+        video.srcObject = mediaStream;
+        video.style.display = "block";
+        document.getElementById("cameraPlaceholder").style.display = "none";
+        document.getElementById("startCameraBtn").style.display = "none";
+        document.getElementById("capturePhotoBtn").style.display = "inline-flex";
+        document.getElementById("switchCameraBtn").style.display = "inline-flex";
+        document.getElementById("stopCameraBtn").style.display = "inline-flex";
+        document.getElementById("retakeBtn").style.display = "none";
+        updateReadyState();
+    } catch (err) {
+        let msg = "Unable to access camera.";
+        if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+            msg = "Camera permission was denied. Please allow camera access in your browser site settings or upload an image from your device.";
+        } else if (err.name === "NotFoundError") {
+            msg = "No camera device found on this computer. Please connect a webcam or switch to 'Upload From Device'.";
+        }
+        errBox.textContent = msg;
+        errBox.style.display = "block";
+    }
+}
+
+function switchCamera() {
+    facingMode = facingMode === "environment" ? "user" : "environment";
+    startCamera();
+}
+
+function captureSnapshot() {
+    const video = document.getElementById("cameraVideo");
+    const canvas = document.getElementById("captureCanvas");
+    const preview = document.getElementById("capturedPreview");
+    if (!video.videoWidth) return;
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob((blob) => {
+        capturedBlob = blob;
+        preview.src = URL.createObjectURL(blob);
+        preview.style.display = "block";
+        video.style.display = "none";
+        document.getElementById("capturePhotoBtn").style.display = "none";
+        document.getElementById("switchCameraBtn").style.display = "none";
+        document.getElementById("retakeBtn").style.display = "inline-flex";
+        stopCameraStreamOnly();
+        updateReadyState();
+    }, "image/jpeg", 0.92);
+}
+
+function retakeCamera() {
+    capturedBlob = null;
+    startCamera();
+}
+
+function stopCameraStreamOnly() {
+    if (mediaStream) {
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+    }
+}
+
+function stopCamera() {
+    stopCameraStreamOnly();
+    document.getElementById("cameraVideo").style.display = "none";
+    if (!capturedBlob) {
+        document.getElementById("cameraPlaceholder").style.display = "block";
+    }
+    document.getElementById("startCameraBtn").style.display = "inline-flex";
+    document.getElementById("capturePhotoBtn").style.display = "none";
+    document.getElementById("switchCameraBtn").style.display = "none";
+    document.getElementById("stopCameraBtn").style.display = "none";
+}
+
+// File upload handling
+const imageInput = document.getElementById("imageInput");
+const dropZone = document.getElementById("dropZone");
+
+function handleFileSelect(file) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+        EcoSort.toast("Image must be under 10 MB.");
+        return;
+    }
+    selectedFile = file;
+    const prev = document.getElementById("uploadPreview");
+    prev.src = URL.createObjectURL(file);
+    prev.style.display = "block";
+    updateReadyState();
+}
+
+imageInput.addEventListener("change", (e) => handleFileSelect(e.target.files[0]));
+dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.style.borderColor = "#10b981"; });
+dropZone.addEventListener("dragleave", () => { dropZone.style.borderColor = "var(--border-strong)"; });
+dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.style.borderColor = "var(--border-strong)";
+    if (e.dataTransfer.files.length) handleFileSelect(e.dataTransfer.files[0]);
+});
+
+async function analyzeWaste() {
+    const btn = document.getElementById("analyzeBtn");
+    const formData = new FormData();
+
+    if (currentMode === "camera" && capturedBlob) {
+        formData.append("image", capturedBlob, "camera_capture.jpg");
+        formData.append("source_type", "camera");
+    } else if (currentMode === "upload" && selectedFile) {
+        formData.append("image", selectedFile);
+        formData.append("source_type", "upload");
+    } else {
+        return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Analyzing with AI...";
+    document.getElementById("modelBadge").textContent = "Running Inference...";
+
+    try {
+        const res = await fetch("/predict", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) {
+            EcoSort.toast(data.message || "Detection failed");
+            return;
+        }
+        renderDetectionResult(data);
+        EcoSort.syncShell();
+    } catch (err) {
+        EcoSort.toast("Network error while analyzing image.");
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Analyze With EcoSort AI";
+    }
+}
+
+function renderDetectionResult(data) {
+    activeRecordId = data.record_id;
+    document.getElementById("resultEmpty").style.display = "none";
+    document.getElementById("resultLoaded").style.display = "block";
+
+    document.getElementById("modelBadge").textContent = data.model_source || "Hybrid AI";
+    document.getElementById("resImage").src = data.image_url;
+    document.getElementById("resItemName").textContent = data.detected_item || data.category;
+    document.getElementById("resCategoryBadge").textContent = data.category;
+    document.getElementById("resConfidenceBadge").textContent = `Confidence: ${data.confidence}%`;
+    document.getElementById("resConfBar").style.width = `${Math.min(100, data.confidence)}%`;
+    document.getElementById("resConfBar").style.background = data.is_uncertain ? "#f59e0b" : "linear-gradient(90deg, #10b981, #059669)";
+
+    const binPill = document.getElementById("resBinPill");
+    binPill.textContent = data.bin_name;
+    binPill.style.background = data.bin_hex || EcoSort.binColorHex(data.bin_color);
+
+    const recBadge = document.getElementById("resRecyclableBadge");
+    recBadge.textContent = data.recyclable ? "Recyclable: Yes" : "Recyclable: No";
+    recBadge.className = "badge " + (data.recyclable ? "badge-green" : "badge-red");
+
+    const reuseBadge = document.getElementById("resReusableBadge");
+    reuseBadge.textContent = data.reusable ? "Reusable: Yes" : "Reusable: No";
+    reuseBadge.className = "badge " + (data.reusable ? "badge-teal" : "badge-slate");
+
+    document.getElementById("resInstructions").textContent = data.disposal_tip;
+    document.getElementById("resSeparation").textContent = data.separation_steps ? ("Separation: " + data.separation_steps) : "";
+    document.getElementById("resImpact").textContent = data.environmental_impact || "";
+    document.getElementById("resPointsEarned").textContent = `+${data.earned_points} Eco-Points`;
+    document.getElementById("resTotalPoints").textContent = `${data.total_points} pts`;
+
+    document.getElementById("uncertainBanner").style.display = data.is_uncertain ? "block" : "none";
+    document.getElementById("duplicateBanner").style.display = data.is_duplicate ? "block" : "none";
+
+    if (data.top_candidates && data.top_candidates.length) {
+        document.getElementById("resCandidatesWrap").textContent =
+            "Top candidate probabilities: " + data.top_candidates.map(c => `${c.category} (${c.score}%)`).join(" • ");
+    }
+
+    if (data.newly_unlocked_badges && data.newly_unlocked_badges.length) {
+        data.newly_unlocked_badges.forEach(b => EcoSort.toast(`Badge Unlocked: ${b.title}!`));
+    }
+    if (data.completed_challenges && data.completed_challenges.length) {
+        data.completed_challenges.forEach(c => EcoSort.toast(`Challenge Completed: ${c.title} (+${c.bonus_points} pts)!`));
+    }
+}
+
+async function confirmManualCategory() {
+    if (!activeRecordId) return;
+    const category = document.getElementById("manualCategorySelect").value;
+    try {
+        const res = await fetch(`/api/detections/${activeRecordId}/confirm-category`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ category })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            EcoSort.toast(data.message || "Could not confirm category");
+            return;
+        }
+        document.getElementById("uncertainBanner").style.display = "none";
+        document.getElementById("resCategoryBadge").textContent = data.category;
+        document.getElementById("resItemName").textContent = `${data.category} (User Verified)`;
+        const binPill = document.getElementById("resBinPill");
+        binPill.textContent = data.bin_name;
+        binPill.style.background = data.bin_hex || EcoSort.binColorHex(data.bin_color);
+        document.getElementById("resInstructions").textContent = data.disposal_tip;
+        document.getElementById("resSeparation").textContent = "Separation: " + (data.separation_steps || "");
+        document.getElementById("resImpact").textContent = data.environmental_impact || "";
+        document.getElementById("resPointsEarned").textContent = `+${data.earned_points} Eco-Points`;
+        document.getElementById("resTotalPoints").textContent = `${data.total_points} pts`;
+        EcoSort.toast(data.message);
+        EcoSort.syncShell();
+    } catch (err) {
+        EcoSort.toast("Failed to update category.");
+    }
+}
+</script>
+{% endblock %}

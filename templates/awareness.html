@@ -1,0 +1,99 @@
+{% extends "base_app.html" %}
+{% set active_page = 'awareness' %}
+{% block title %}Eco Education | EcoSort AI{% endblock %}
+{% block page_title %}Eco Education & Segregation Mastery{% endblock %}
+{% block page_subtitle %}Practical waste management principles, 3Rs framework, and safe handling practices{% endblock %}
+
+{% block content %}
+<div class="grid-3" style="margin-bottom:22px;">
+    <div class="card">
+        <span class="badge badge-green" style="margin-bottom:10px;">Principle 01</span>
+        <h3 style="margin-bottom:8px;">Reduce at Source</h3>
+        <p style="font-size:13.5px; color:var(--text-muted);">Refuse single-use plastics, carry reusable water bottles and cloth totes, and prefer minimal or bulk packaging to prevent waste generation altogether.</p>
+    </div>
+    <div class="card">
+        <span class="badge badge-teal" style="margin-bottom:10px;">Principle 02</span>
+        <h3 style="margin-bottom:8px;">Reuse & Repurpose</h3>
+        <p style="font-size:13.5px; color:var(--text-muted);">Reuse glass jars for pantry storage, turn clean cardboard boxes into organizers, and repair electronics instead of replacing them prematurely.</p>
+    </div>
+    <div class="card">
+        <span class="badge badge-blue" style="margin-bottom:10px;">Principle 03</span>
+        <h3 style="margin-bottom:8px;">Segregate & Recycle</h3>
+        <p style="font-size:13.5px; color:var(--text-muted);">Rinse food containers before placing them in the Blue Recyclable Bin. Even 10% wet food contamination can ruin an entire batch of recyclable paper.</p>
+    </div>
+</div>
+
+<div class="grid-2" style="margin-bottom:22px;">
+    <div class="card">
+        <div class="card-title" style="margin-bottom:12px;">Why Source Segregation Matters</div>
+        <div style="display:flex; flex-direction:column; gap:10px; font-size:13.5px; color:var(--text-muted);">
+            <div style="padding:12px; background:var(--bg-app); border-radius:10px;">
+                <strong style="color:var(--text-main);">Prevents Landfill Methane:</strong> Separating organic & biodegradable waste into Green Bins allows aerobic composting instead of anaerobic methane release.
+            </div>
+            <div style="padding:12px; background:var(--bg-app); border-radius:10px;">
+                <strong style="color:var(--text-main);">Protects Sanitation Workers:</strong> Keeping syringes, broken glass, and batteries in Red / labeled containers prevents physical injuries and chemical exposure.
+            </div>
+            <div style="padding:12px; background:var(--bg-app); border-radius:10px;">
+                <strong style="color:var(--text-main);">Recovers Critical E-Waste Metals:</strong> Dedicated E-Waste bins preserve copper, aluminum, and rare-earth metals while stopping lead and mercury leaching.
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title" style="margin-bottom:8px;">Quick Segregation Check</div>
+        <p style="font-size:13px; color:var(--text-muted); margin-bottom:14px;">Test your knowledge on tricky everyday items:</p>
+        <div id="quizBox" style="display:flex; flex-direction:column; gap:12px;"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const quizItems = [
+    {
+        q: "Where does a used lithium power bank or phone charger belong?",
+        options: ["Blue Recyclable Bin", "Purple E-Waste Drop-Off", "Black General Bin"],
+        answer: 1,
+        explain: "Electronics and lithium batteries must go to E-Waste Drop-Off (never regular trash or blue bins) to prevent fires and heavy-metal leaching."
+    },
+    {
+        q: "What should you do with a greasy pizza box?",
+        options: ["Put the whole greasy box in Blue Paper Bin", "Tear clean lid for Blue Bin; greasy uncoated part to Green Compost/General", "Throw in Glass Bin"],
+        answer: 1,
+        explain: "Grease ruins paper recycling fibers. Recycle only the clean cardboard lid and compost or dispose of the oil-soaked base."
+    },
+    {
+        q: "Before tossing a plastic PET bottle in the Blue Bin, you should:",
+        options: ["Leave leftover soda inside", "Empty, rinse lightly, and crush it", "Wrap it in wet tissue"],
+        answer: 1,
+        explain: "Clean, dry, and crushed bottles maximize bin capacity and keep dry recycling streams uncontaminated."
+    }
+];
+
+const box = document.getElementById("quizBox");
+quizItems.forEach((item, idx) => {
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "padding:12px; border:1px solid var(--border); border-radius:12px;";
+    wrap.innerHTML = `<strong style="font-size:13.5px; display:block; margin-bottom:8px;">${idx + 1}. ${item.q}</strong>`;
+    const btns = document.createElement("div");
+    btns.style.cssText = "display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;";
+    const feedback = document.createElement("div");
+    feedback.style.cssText = "font-size:12.5px; display:none; margin-top:6px;";
+
+    item.options.forEach((opt, optIdx) => {
+        const b = document.createElement("button");
+        b.className = "btn btn-secondary btn-sm";
+        b.textContent = opt;
+        b.onclick = () => {
+            const correct = optIdx === item.answer;
+            feedback.style.display = "block";
+            feedback.style.color = correct ? "#059669" : "#dc2626";
+            feedback.textContent = (correct ? "Correct! " : "Not quite. ") + item.explain;
+        };
+        btns.appendChild(b);
+    });
+    wrap.append(btns, feedback);
+    box.appendChild(wrap);
+});
+</script>
+{% endblock %}

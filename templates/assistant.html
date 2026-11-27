@@ -1,0 +1,103 @@
+{% extends "base_app.html" %}
+{% set active_page = 'assistant' %}
+{% block title %}AI Recycling Assistant | EcoSort AI{% endblock %}
+{% block page_title %}AI Recycling Assistant{% endblock %}
+{% block page_subtitle %}Ask questions about recyclability, battery & e-waste disposal, reuse ideas, and local bin rules{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="grid-template-columns:1.6fr 0.9fr; align-items:start;">
+    <div class="card" style="display:flex; flex-direction:column; height:640px;">
+        <div class="card-header" style="margin-bottom:10px;">
+            <div class="card-title">EcoSort Conversational Advisor</div>
+            <span class="badge badge-green">Database Grounded</span>
+        </div>
+
+        <div id="chatWindow" style="flex:1; overflow-y:auto; padding:12px; background:var(--bg-app); border-radius:12px; display:flex; flex-direction:column; gap:12px; margin-bottom:14px;">
+            <div style="background:#fff; border:1px solid var(--border); padding:12px 14px; border-radius:12px; max-width:85%; font-size:13.5px;">
+                <strong>EcoSort AI:</strong> Hi! Ask me anything about recycling, e-waste, batteries, reuse ideas, local collection schedules, or your own points.
+            </div>
+        </div>
+
+        <form id="chatForm" style="display:flex; gap:10px;">
+            <input type="text" id="chatInput" class="form-control" placeholder="Ask e.g. Where should I dispose of batteries?" required>
+            <button type="submit" class="btn btn-primary" id="chatSendBtn">Send</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="card-title" style="margin-bottom:8px;">Quick Questions</div>
+        <p style="font-size:13px; color:var(--text-muted); margin-bottom:14px;">Click any prompt to ask immediately:</p>
+        <div style="display:flex; flex-direction:column; gap:9px;">
+            <button class="btn btn-secondary" style="justify-content:flex-start; text-align:left; white-space:normal;" onclick="quickAsk('Where should I dispose of batteries?')">Where should I dispose of batteries?</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start; text-align:left; white-space:normal;" onclick="quickAsk('Can I recycle a greasy pizza box?')">Can I recycle a greasy pizza box?</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start; text-align:left; white-space:normal;" onclick="quickAsk('How can I reuse plastic bottles?')">How can I reuse plastic bottles?</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start; text-align:left; white-space:normal;" onclick="quickAsk('How should I separate household waste?')">How should I separate household waste?</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start; text-align:left; white-space:normal;" onclick="quickAsk('What is the e-waste collection schedule?')">What is the e-waste collection schedule?</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start; text-align:left; white-space:normal;" onclick="quickAsk('How many points do I have?')">How many points do I have?</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const chatWindow = document.getElementById("chatWindow");
+const chatInput = document.getElementById("chatInput");
+
+function appendBubble(sender, text, isUser) {
+    const bubble = document.createElement("div");
+    bubble.style.cssText = isUser
+        ? "align-self:flex-end; background:#09241b; color:#fff; padding:11px 15px; border-radius:12px; max-width:82%; font-size:13.5px;"
+        : "align-self:flex-start; background:#fff; border:1px solid var(--border); padding:12px 15px; border-radius:12px; max-width:88%; font-size:13.5px;";
+    if (isUser) {
+        bubble.textContent = text;
+    } else {
+        bubble.innerHTML = `<strong style="color:var(--accent-deep); display:block; margin-bottom:4px;">EcoSort AI</strong>` + EcoSort.formatMarkdown(text);
+    }
+    chatWindow.appendChild(bubble);
+    chatWindow.scrollTop = chatWindow.scrollHeight;
+}
+
+async function loadChatHistory() {
+    const res = await fetch("/api/assistant/history");
+    if (!res.ok) return;
+    const rows = await res.json();
+    rows.forEach(r => {
+        appendBubble("You", r.user_message, true);
+        appendBubble("EcoSort AI", r.bot_reply, false);
+    });
+}
+
+async function sendQuestion(message) {
+    if (!message.trim()) return;
+    appendBubble("You", message, true);
+    chatInput.value = "";
+    const btn = document.getElementById("chatSendBtn");
+    btn.disabled = true;
+
+    try {
+        const res = await fetch("/api/assistant/chat", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ message })
+        });
+        const data = await res.json();
+        appendBubble("EcoSort AI", data.reply || data.message || "Unable to respond.", false);
+    } finally {
+        btn.disabled = false;
+        chatInput.focus();
+    }
+}
+
+function quickAsk(q) {
+    sendQuestion(q);
+}
+
+document.getElementById("chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendQuestion(chatInput.value);
+});
+
+loadChatHistory();
+</script>
+{% endblock %}

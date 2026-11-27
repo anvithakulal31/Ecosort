@@ -1,0 +1,183 @@
+{% extends "base_app.html" %}
+{% set active_page = 'history' %}
+{% block title %}Waste History | EcoSort AI{% endblock %}
+{% block page_title %}Waste Detection History{% endblock %}
+{% block page_subtitle %}Search, filter, inspect details, or remove your saved classification records{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom:20px;">
+    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+        <input type="text" id="searchQuery" class="form-control" placeholder="Search by detected item, category, or tip..." style="flex:1; min-width:220px;" oninput="loadHistory()">
+        <select id="filterCategory" class="form-control" style="max-width:220px;" onchange="loadHistory()">
+            <option value="">All Categories</option>
+            <option value="Plastic waste">Plastic waste</option>
+            <option value="Paper waste">Paper waste</option>
+            <option value="Metal waste">Metal waste</option>
+            <option value="Glass waste">Glass waste</option>
+            <option value="Organic waste">Organic waste</option>
+            <option value="Biodegradable waste">Biodegradable waste</option>
+            <option value="Electronic waste">Electronic waste</option>
+            <option value="Hazardous waste">Hazardous waste</option>
+            <option value="Recyclable waste">Recyclable waste</option>
+            <option value="Non-recyclable waste">Non-recyclable waste</option>
+        </select>
+        <select id="filterSource" class="form-control" style="max-width:170px;" onchange="loadHistory()">
+            <option value="">All Sources</option>
+            <option value="camera">Live Camera</option>
+            <option value="upload">File Upload</option>
+        </select>
+    </div>
+</div>
+
+<div class="card">
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Image</th>
+                    <th>Detected Item & Category</th>
+                    <th>Confidence</th>
+                    <th>Recommended Bin</th>
+                    <th>Points</th>
+                    <th>Date & Time</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="historyBody">
+                <tr><td colspan="7" style="text-align:center; color:var(--text-muted);">Loading detection history...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Detail Modal -->
+<div class="modal-backdrop" id="detailModal">
+    <div class="modal-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+            <h3 style="font-size:18px; font-weight:800;">Detection Record Details</h3>
+            <button class="btn btn-secondary btn-sm" onclick="closeDetailModal()">Close</button>
+        </div>
+        <div id="detailContent"></div>
+    </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal-backdrop" id="deleteModal">
+    <div class="modal-box" style="max-width:420px;">
+        <h3 style="font-size:18px; font-weight:800; margin-bottom:8px;">Delete Detection Record?</h3>
+        <p style="font-size:14px; color:var(--text-muted); margin-bottom:18px;">This permanently removes this detection record from your history.</p>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+            <button class="btn btn-secondary btn-sm" onclick="closeDeleteModal()">Cancel</button>
+            <button class="btn btn-danger btn-sm" id="confirmDeleteBtn" onclick="executeDelete()">Yes, Delete Record</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let historyRecords = [];
+let pendingDeleteId = null;
+
+async function loadHistory() {
+    const q = encodeURIComponent(document.getElementById("searchQuery").value.trim());
+    const cat = encodeURIComponent(document.getElementById("filterCategory").value);
+    const src = encodeURIComponent(document.getElementById("filterSource").value);
+
+    const tbody = document.getElementById("historyBody");
+    try {
+        const res = await fetch(`/api/history?q=${q}&category=${cat}&source=${src}`);
+        if (res.status === 401) {
+            window.location.href = "/login-page";
+            return;
+        }
+        historyRecords = await res.json();
+        tbody.replaceChildren();
+
+        if (!Array.isArray(historyRecords) || historyRecords.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:28px; color:var(--text-muted);">No matching detection records found.</td></tr>`;
+            return;
+        }
+
+        historyRecords.forEach(rec => {
+            const tr = document.createElement("tr");
+            const binCls = EcoSort.binBadgeClass(rec.bin_color);
+            tr.innerHTML = `
+                <td><img src="${rec.image_url || ''}" alt="waste" style="width:54px; height:54px; object-fit:cover; border-radius:10px; border:1px solid var(--border);"></td>
+                <td>
+                    <div style="font-weight:700;">${rec.detected_item || rec.waste_category}</div>
+                    <div style="font-size:12px; color:var(--text-muted);">${rec.waste_category} • ${rec.source_type || 'upload'}</div>
+                </td>
+                <td>
+                    <span class="badge ${rec.is_uncertain ? 'badge-amber' : 'badge-green'}">${Number(rec.confidence || 0).toFixed(1)}%</span>
+                </td>
+                <td><span class="badge ${binCls}">${rec.bin_name || 'LOCAL BIN'}</span></td>
+                <td><strong>+${rec.points_awarded || 0}</strong></td>
+                <td style="font-size:12.5px; color:var(--text-muted);">${rec.created_at}</td>
+                <td>
+                    <div style="display:flex; gap:6px;">
+                        <button class="btn btn-secondary btn-sm" onclick='openDetail(${rec.record_id})'>Details</button>
+                        <button class="btn btn-danger btn-sm" onclick='askDelete(${rec.record_id})'>Delete</button>
+                    </div>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#dc2626;">Error loading history.</td></tr>`;
+    }
+}
+
+function openDetail(recordId) {
+    const rec = historyRecords.find(r => r.record_id === recordId);
+    if (!rec) return;
+    document.getElementById("detailContent").innerHTML = `
+        <img src="${rec.image_url || ''}" style="width:100%; max-height:260px; object-fit:contain; border-radius:12px; background:#f3faf6; margin-bottom:14px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:13.5px; margin-bottom:12px;">
+            <div><strong>Detected Item:</strong><br>${rec.detected_item || rec.waste_category}</div>
+            <div><strong>Category:</strong><br>${rec.waste_category}</div>
+            <div><strong>Confidence:</strong><br>${Number(rec.confidence || 0).toFixed(2)}%</div>
+            <div><strong>Disposal Bin:</strong><br>${rec.bin_name || 'Check Local Rules'}</div>
+            <div><strong>Points Awarded:</strong><br>+${rec.points_awarded || 0} pts</div>
+            <div><strong>Timestamp:</strong><br>${rec.created_at}</div>
+        </div>
+        <div style="background:var(--bg-app); padding:12px; border-radius:10px; font-size:13.5px; margin-bottom:10px;">
+            <strong>Disposal Instructions:</strong><br>${rec.disposal_tip || '-'}
+        </div>
+        <div style="background:#f0fdf4; padding:12px; border-radius:10px; font-size:13.5px;">
+            <strong>Environmental Impact:</strong><br>${rec.environmental_impact || 'Proper sorting supports cleaner recycling and landfill diversion.'}
+        </div>
+    `;
+    document.getElementById("detailModal").classList.add("open");
+}
+
+function closeDetailModal() {
+    document.getElementById("detailModal").classList.remove("open");
+}
+
+function askDelete(recordId) {
+    pendingDeleteId = recordId;
+    document.getElementById("deleteModal").classList.add("open");
+}
+
+function closeDeleteModal() {
+    pendingDeleteId = null;
+    document.getElementById("deleteModal").classList.remove("open");
+}
+
+async function executeDelete() {
+    if (!pendingDeleteId) return;
+    const res = await fetch(`/api/history/record/${pendingDeleteId}`, { method: "DELETE" });
+    const data = await res.json();
+    closeDeleteModal();
+    if (res.ok) {
+        EcoSort.toast(data.message);
+        loadHistory();
+    } else {
+        EcoSort.toast(data.message || "Delete failed");
+    }
+}
+
+loadHistory();
+</script>
+{% endblock %}
