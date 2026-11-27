@@ -319,24 +319,28 @@ def _gemini_vision_classify(image_path: Path):
                     {"inline_data": {"mime_type": mime, "data": b64}},
                 ]
             }
-        ]
+        ],
+        "generationConfig": {"responseMimeType": "application/json"},
     }
-    resp = requests.post(url, json=payload, timeout=15)
+    resp = requests.post(url, json=payload, timeout=18)
     if not resp.ok:
-        return None
+        raise RuntimeError(f"Gemini Vision API error ({resp.status_code}): {resp.text[:200]}")
 
     text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
     text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     parsed = json.loads(text)
-    if parsed.get("category") not in ALL_TEN_CATEGORIES:
-        return None
+
+    raw_cat = str(parsed.get("category", "")).strip()
+    matched_cat = next((c for c in ALL_TEN_CATEGORIES if c.lower() == raw_cat.lower()), None)
+    if not matched_cat:
+        raise RuntimeError(f"Gemini returned unrecognized category: {raw_cat}")
 
     conf = round(float(parsed.get("confidence", 75.0)), 2)
     is_unc = bool(parsed.get("uncertain", False)) or conf < CONFIDENCE_THRESHOLD
-    candidates = parsed.get("top_candidates") or [{"category": parsed["category"], "score": conf}]
+    candidates = parsed.get("top_candidates") or [{"category": matched_cat, "score": conf}]
     return {
         "detected_item": str(parsed.get("detected_item", "Waste Item"))[:100],
-        "category": parsed["category"],
+        "category": matched_cat,
         "confidence": conf,
         "is_uncertain": is_unc,
         "model_source": "Gemini Vision AI",

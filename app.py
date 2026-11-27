@@ -383,6 +383,18 @@ def test_db():
     return jsonify({"message": "Database connection failed!"}), 500
 
 
+@app.route("/api/health")
+def api_health():
+    return jsonify({
+        "status": "ok",
+        "vercel": IS_VERCEL,
+        "has_local_tf": HAS_LOCAL_TF,
+        "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "inference_url_configured": bool(os.environ.get("ECOSORT_INFERENCE_URL", "").strip()),
+        "hf_configured": bool(os.environ.get("HF_API_TOKEN", "").strip()),
+    })
+
+
 @app.route("/register-page")
 def register_page():
     return render_template("register.html")
