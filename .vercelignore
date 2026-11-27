@@ -1,0 +1,29 @@
+# Exclude virtual environments, datasets, model weights, and dev files from Vercel uploads
+ai_env/
+.venv/
+venv/
+node_modules/
+.git/
+.vscode/
+__pycache__/
+*.pyc
+.DS_Store
+.secret_key
+.env
+
+# Large ML training data & model files (exceed 500 MB Lambda limit)
+dataset/
+trash/
+models_cache/
+*.keras
+*.h5
+train_model.py
+test_model.py
+inference_server.py
+requirements-local.txt
+
+# Local uploaded sample images & backups
+static/uploads/
+*.zip
+*.sql
+*.log

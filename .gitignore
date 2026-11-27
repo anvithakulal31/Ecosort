@@ -1,0 +1,41 @@
+# Python virtual environments
+ai_env/
+.venv/
+venv/
+env/
+ENV/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Node / Vercel / IDE / OS
+node_modules/
+.vercel/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Secrets & environment variables
+.env
+.env.*
+.secret_key
+
+# Large ML datasets, trained weights & local caches
+dataset/
+trash/
+models_cache/
+*.keras
+*.h5
+*.onnx
+*.pkl
+
+# User-uploaded runtime media & backups
+static/uploads/*
+!static/uploads/.gitkeep
+*.zip
+*.sql
+*.log

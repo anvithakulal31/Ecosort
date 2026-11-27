@@ -16,6 +16,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     session,
     url_for,
 )
@@ -23,14 +24,21 @@ from PIL import Image
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-from ai_engine import ALL_TEN_CATEGORIES, classify_waste_image, load_models
+from ai_engine import (
+    ALL_TEN_CATEGORIES,
+    HAS_LOCAL_TF,
+    InferenceNotConfiguredError,
+    classify_waste_image,
+    load_models,
+)
 from assistant_engine import generate_assistant_reply
 from database import get_connection, init_db
 
 BASE_DIR = Path(__file__).resolve().parent
-UPLOAD_FOLDER = BASE_DIR / "static" / "uploads"
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+UPLOAD_FOLDER = Path("/tmp/ecosort_uploads") if IS_VERCEL else (BASE_DIR / "static" / "uploads")
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
-SECRET_KEY_FILE = BASE_DIR / ".secret_key"
+SECRET_KEY_FILE = Path("/tmp/.secret_key") if IS_VERCEL else (BASE_DIR / ".secret_key")
 
 
 def _load_secret_key() -> str:
@@ -40,7 +48,10 @@ def _load_secret_key() -> str:
     if SECRET_KEY_FILE.exists():
         return SECRET_KEY_FILE.read_text(encoding="utf-8").strip()
     generated = secrets.token_hex(32)
-    SECRET_KEY_FILE.write_text(generated, encoding="utf-8")
+    try:
+        SECRET_KEY_FILE.write_text(generated, encoding="utf-8")
+    except OSError:
+        pass
     return generated
 
 
@@ -60,12 +71,13 @@ try:
 except Exception as exc:
     print("Database initialization warning:", exc)
 
-# Preload AI models on startup
-try:
-    load_models()
-    print("EcoSort Hybrid AI Models Loaded Successfully!")
-except Exception as exc:
-    print("AI model preload warning:", exc)
+# Preload AI models only when local TensorFlow runtime is present
+if HAS_LOCAL_TF:
+    try:
+        load_models()
+        print("EcoSort Hybrid AI Models Loaded Successfully!")
+    except Exception as exc:
+        print("AI model preload warning:", exc)
 
 
 # ---------------------------------------------------------------------------
@@ -327,33 +339,45 @@ def admin_required(fn):
 # Public Pages & Auth Routes
 # ---------------------------------------------------------------------------
 
+@app.route("/static/uploads/<path:filename>")
+def serve_uploaded_file(filename):
+    """Serve uploaded images from /tmp on Vercel serverless or static/uploads locally."""
+    return send_from_directory(UPLOAD_FOLDER, filename)
+
+
 @app.route("/")
 def home():
     stats = {"total_detections": 0, "total_users": 0, "categories_count": 10, "active_challenges": 5}
-    db = get_connection()
-    if db:
-        cur = db.cursor()
-        try:
-            cur.execute("SELECT COUNT(*) FROM waste_records")
-            stats["total_detections"] = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM students")
-            stats["total_users"] = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM waste_categories WHERE is_active = 1")
-            stats["categories_count"] = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM challenges WHERE is_active = 1")
-            stats["active_challenges"] = cur.fetchone()[0]
-        finally:
-            cur.close()
-            db.close()
+    try:
+        db = get_connection()
+        if db:
+            cur = db.cursor()
+            try:
+                cur.execute("SELECT COUNT(*) FROM waste_records")
+                stats["total_detections"] = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM students")
+                stats["total_users"] = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM waste_categories WHERE is_active = 1")
+                stats["categories_count"] = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM challenges WHERE is_active = 1")
+                stats["active_challenges"] = cur.fetchone()[0]
+            finally:
+                cur.close()
+                db.close()
+    except Exception:
+        pass
     return render_template("index.html", stats=stats)
 
 
 @app.route("/test-db")
 def test_db():
-    db = get_connection()
-    if db:
-        db.close()
-        return jsonify({"message": "Database connected successfully!"})
+    try:
+        db = get_connection()
+        if db:
+            db.close()
+            return jsonify({"message": "Database connected successfully!"})
+    except Exception as exc:
+        return jsonify({"message": f"Database connection failed: {exc}"}), 500
     return jsonify({"message": "Database connection failed!"}), 500
 
 
@@ -813,6 +837,9 @@ def predict():
             "completed_challenges": completed_challenges,
             "image_url": f"/static/uploads/{saved_filename}",
         })
+    except InferenceNotConfiguredError as exc:
+        db.rollback()
+        return jsonify({"message": str(exc)}), 503
     except Exception as exc:
         db.rollback()
         return jsonify({"message": f"Detection failed: {exc}"}), 500

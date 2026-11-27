@@ -1,27 +1,41 @@
+import base64
 import json
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
-MODELS_CACHE = BASE_DIR / "models_cache"
-MODELS_CACHE.mkdir(parents=True, exist_ok=True)
-os.environ.setdefault("KERAS_HOME", str(MODELS_CACHE))
-
-import numpy as np
 import requests
-import tensorflow as tf
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 
-
+BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "waste_classifier.keras"
 CLASS_PATH = BASE_DIR / "class_names.json"
+MODELS_CACHE = BASE_DIR / "models_cache"
 
-# Lazy-loaded model handles
+# Optional local TensorFlow (available locally in ai_env, omitted on Vercel to stay under 500 MB)
+HAS_LOCAL_TF = False
+np = None
+tf = None
+if not os.environ.get("VERCEL"):
+    try:
+        MODELS_CACHE.mkdir(parents=True, exist_ok=True)
+        os.environ.setdefault("KERAS_HOME", str(MODELS_CACHE))
+        import numpy as np
+        import tensorflow as tf
+        HAS_LOCAL_TF = True
+    except ImportError:
+        np = None
+        tf = None
+        HAS_LOCAL_TF = False
+
+
+class InferenceNotConfiguredError(RuntimeError):
+    """Raised when serverless runtime has no local TensorFlow and no external AI endpoint configured."""
+
+
 _waste_model = None
 _waste_class_names = None
 _imagenet_model = None
 
-# Mapping from ImageNet 1000-class labels (lowercase substring/exact) to 10-category taxonomy
 IMAGENET_WASTE_MAP = {
     # Electronic waste (E-waste)
     "cellular_telephone": ("Electronic waste", "Smartphone / Mobile Phone"),
@@ -74,7 +88,7 @@ IMAGENET_WASTE_MAP = {
     "spotlight": ("Hazardous waste", "Halogen / CFL Bulb Fixture"),
     "table_lamp": ("Hazardous waste", "Lamp / Bulb Unit"),
 
-    # Organic waste (food scraps, fruits, vegetables)
+    # Organic waste
     "banana": ("Organic waste", "Banana / Peel"),
     "orange": ("Organic waste", "Orange / Citrus Peel"),
     "lemon": ("Organic waste", "Lemon / Citrus"),
@@ -111,7 +125,7 @@ IMAGENET_WASTE_MAP = {
     "eggnog": ("Organic waste", "Organic Liquid / Dairy"),
     "espresso": ("Organic waste", "Coffee Grounds / Waste"),
 
-    # Biodegradable waste (natural fiber, wood, leaves, compostables)
+    # Biodegradable waste
     "wooden_spoon": ("Biodegradable waste", "Wooden Spoon / Cutlery"),
     "chopping_board": ("Biodegradable waste", "Wooden Board"),
     "corkscrew": ("Metal waste", "Metal Corkscrew"),
@@ -198,7 +212,6 @@ IMAGENET_WASTE_MAP = {
     "shower_curtain": ("Non-recyclable waste", "Plastic Film / Curtain"),
 }
 
-# Mapping from the 6 TrashNet classes in waste_classifier.keras to the 10-category taxonomy
 TRASHNET_TO_CATEGORY = {
     "cardboard": ("Paper waste", "Cardboard Box / Packaging"),
     "paper": ("Paper waste", "Paper Sheet / Document"),
@@ -225,8 +238,11 @@ CONFIDENCE_THRESHOLD = 58.0
 
 
 def load_models():
-    """Load both the custom Keras waste model and ImageNet MobileNetV2 once."""
+    """Load local Keras models if TensorFlow and local model files exist."""
     global _waste_model, _waste_class_names, _imagenet_model
+
+    if not HAS_LOCAL_TF or not MODEL_PATH.exists():
+        return None, None, None
 
     if _waste_model is None:
         _waste_model = tf.keras.models.load_model(MODEL_PATH)
@@ -246,232 +262,310 @@ def _friendly_label(raw_label: str) -> str:
     return raw_label.replace("_", " ").title()
 
 
-def _optional_gemini_vision(image_path: Path):
-    """
-    Optional Gemini Vision classification if GEMINI_API_KEY is configured.
-    Returns None when unconfigured or on error so local models remain primary.
-    """
+def _remote_inference_service(image_path: Path):
+    """Call external hosted inference microservice (ECOSORT_INFERENCE_URL) if configured."""
+    url = os.environ.get("ECOSORT_INFERENCE_URL", "").strip()
+    if not url:
+        return None
+
+    headers = {}
+    token = os.environ.get("ECOSORT_INFERENCE_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    with open(image_path, "rb") as f:
+        resp = requests.post(
+            url.rstrip("/") + ("/classify" if not url.rstrip("/").endswith("/classify") else ""),
+            files={"image": (image_path.name, f, "application/octet-stream")},
+            headers=headers,
+            timeout=25,
+        )
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("category") in ALL_TEN_CATEGORIES:
+        data.setdefault("model_source", "Remote EcoSort Keras Inference API")
+        return data
+    return None
+
+
+def _gemini_vision_classify(image_path: Path):
+    """Classify via Gemini Vision REST API (GEMINI_API_KEY) — zero Lambda size overhead."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
 
-    try:
-        import base64
+    mime = "image/jpeg"
+    ext = image_path.suffix.lower()
+    if ext == ".png":
+        mime = "image/png"
+    elif ext == ".webp":
+        mime = "image/webp"
 
-        mime = "image/jpeg"
-        ext = image_path.suffix.lower()
-        if ext == ".png":
-            mime = "image/png"
-        elif ext == ".webp":
-            mime = "image/webp"
-
-        b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
-        prompt = (
-            "Classify the waste item in this image into EXACTLY ONE of these categories: "
-            + ", ".join(ALL_TEN_CATEGORIES)
-            + ". Respond ONLY as JSON with keys: detected_item (short name), "
-            "category (exact match from list), confidence (0-100 number), uncertain (boolean)."
-        )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": prompt},
-                        {"inline_data": {"mime_type": mime, "data": b64}},
-                    ]
-                }
-            ]
-        }
-        resp = requests.post(url, json=payload, timeout=12)
-        if not resp.ok:
-            return None
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        parsed = json.loads(text)
-        if parsed.get("category") in ALL_TEN_CATEGORIES:
-            return {
-                "detected_item": str(parsed.get("detected_item", "Waste Item"))[:100],
-                "category": parsed["category"],
-                "confidence": round(float(parsed.get("confidence", 75.0)), 2),
-                "is_uncertain": bool(parsed.get("uncertain", False)),
-                "model_source": "Gemini Vision + Local Hybrid",
+    b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    prompt = (
+        "Identify the primary waste item in this image and classify it into EXACTLY ONE of these categories: "
+        + ", ".join(ALL_TEN_CATEGORIES)
+        + ". If the image is blank, too blurry, or does not clearly depict a waste item, set uncertain=true and confidence below 50. "
+        "Respond ONLY as valid JSON with keys: detected_item (short item name), "
+        "category (exact match from list), confidence (number 0-100), uncertain (boolean), "
+        "top_candidates (array of up to 3 objects with category and score)."
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ]
             }
-    except Exception:
+        ]
+    }
+    resp = requests.post(url, json=payload, timeout=15)
+    if not resp.ok:
         return None
-    return None
+
+    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    parsed = json.loads(text)
+    if parsed.get("category") not in ALL_TEN_CATEGORIES:
+        return None
+
+    conf = round(float(parsed.get("confidence", 75.0)), 2)
+    is_unc = bool(parsed.get("uncertain", False)) or conf < CONFIDENCE_THRESHOLD
+    candidates = parsed.get("top_candidates") or [{"category": parsed["category"], "score": conf}]
+    return {
+        "detected_item": str(parsed.get("detected_item", "Waste Item"))[:100],
+        "category": parsed["category"],
+        "confidence": conf,
+        "is_uncertain": is_unc,
+        "model_source": "Gemini Vision AI",
+        "top_candidates": candidates[:3],
+    }
+
+
+def _huggingface_classify(image_path: Path):
+    """Optional Hugging Face Inference API classification (HF_API_TOKEN) for serverless."""
+    token = os.environ.get("HF_API_TOKEN", "").strip()
+    if not token:
+        return None
+    model_id = os.environ.get("HF_WASTE_MODEL", "google/vit-base-patch16-224").strip()
+    url = f"https://api-inference.huggingface.co/models/{model_id}"
+    resp = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        data=image_path.read_bytes(),
+        timeout=20,
+    )
+    if not resp.ok:
+        return None
+    preds = resp.json()
+    if not isinstance(preds, list) or not preds:
+        return None
+
+    best_cat = "Non-recyclable waste"
+    best_item = _friendly_label(preds[0].get("label", "Waste Item").split(",")[0])
+    top_score = round(float(preds[0].get("score", 0.0)) * 100.0, 2)
+
+    for entry in preds[:5]:
+        lbl = entry.get("label", "").lower().replace(" ", "_")
+        for key, (cat, item_name) in IMAGENET_WASTE_MAP.items():
+            if key in lbl:
+                best_cat = cat
+                best_item = item_name
+                break
+        if best_cat != "Non-recyclable waste":
+            break
+
+    return {
+        "detected_item": best_item,
+        "category": best_cat,
+        "confidence": top_score,
+        "is_uncertain": top_score < CONFIDENCE_THRESHOLD,
+        "model_source": f"Hugging Face API ({model_id})",
+        "top_candidates": [{"category": best_cat, "score": top_score}],
+    }
 
 
 def classify_waste_image(image_path: Path) -> dict:
     """
-    Analyze an image using both the local fine-tuned TrashNet MobileNetV2 model
-    (224x224) and ImageNet MobileNetV2 (1000 object classes), returning an honest
-    prediction across all 10 waste categories with uncertainty detection.
+    Classify a waste image across 10 categories:
+    - Uses ECOSORT_INFERENCE_URL if configured (separate hosted Keras service),
+    - Uses GEMINI_API_KEY if configured (lightweight cloud vision for Vercel),
+    - Uses local TensorFlow dual-model (waste_classifier.keras + ImageNet) when available locally,
+    - Uses HF_API_TOKEN if configured as fallback.
     """
-    waste_model, class_names, imagenet_model = load_models()
-
-    # Load and EXIF-orient image safely, resize to 224x224 (matching model training!)
+    # Check for blank/solid-color image locally with Pillow before calling any model
     with Image.open(image_path) as img:
         img = ImageOps.exif_transpose(img).convert("RGB")
-        img_resized = img.resize((224, 224), Image.Resampling.BILINEAR)
+        stat = ImageStat.Stat(img.resize((224, 224), Image.Resampling.BILINEAR))
+        avg_std = sum(stat.stddev) / 3.0
+        if avg_std < 10.0:
+            return {
+                "detected_item": "Unclear / Blank Image",
+                "category": "Non-recyclable waste",
+                "confidence": 20.0,
+                "is_uncertain": True,
+                "model_source": "Image Quality Check",
+                "top_candidates": [{"category": "Non-recyclable waste", "score": 20.0}],
+            }
 
-    raw_array = np.array(img_resized, dtype=np.float32)
-    batch_raw = np.expand_dims(raw_array, axis=0)
+    # 1. External dedicated inference service (e.g., Hugging Face Spaces / Render hosting waste_classifier.keras)
+    if os.environ.get("ECOSORT_INFERENCE_URL", "").strip():
+        remote_res = _remote_inference_service(image_path)
+        if remote_res:
+            return remote_res
 
-    # 1. Custom 6-class waste classifier (expects [0..255], internal Rescaling layer)
-    waste_preds = waste_model.predict(batch_raw, verbose=0)[0]
-    waste_scores = {
-        class_names[i].lower(): float(waste_preds[i])
-        for i in range(len(class_names))
-    }
-    best_waste_cls = max(waste_scores, key=waste_scores.get)
-    best_waste_prob = waste_scores[best_waste_cls]
+    # 2. Gemini Vision API (ideal zero-bloat inference on Vercel)
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        try:
+            gem_res = _gemini_vision_classify(image_path)
+            if gem_res:
+                return gem_res
+        except Exception:
+            if not HAS_LOCAL_TF:
+                raise
 
-    # 2. ImageNet 1000-class object recognizer (expects [-1..1] via preprocess_input)
-    batch_imagenet = tf.keras.applications.mobilenet_v2.preprocess_input(batch_raw.copy())
-    im_preds = imagenet_model.predict(batch_imagenet, verbose=0)
-    decoded = tf.keras.applications.mobilenet_v2.decode_predictions(im_preds, top=5)[0]
+    # 3. Local TensorFlow dual-model pipeline (runs locally in ai_env or on inference_server.py)
+    if HAS_LOCAL_TF and MODEL_PATH.exists():
+        waste_model, class_names, imagenet_model = load_models()
 
-    # Aggregate ImageNet probabilities into waste categories
-    im_category_mass = {}
-    im_category_best_item = {}
-    top_imagenet_label = decoded[0][1].lower()
-    top_imagenet_prob = float(decoded[0][2])
+        with Image.open(image_path) as img:
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img_resized = img.resize((224, 224), Image.Resampling.BILINEAR)
 
-    for _, label, prob in decoded:
-        key = label.lower()
-        prob = float(prob)
-        mapped = IMAGENET_WASTE_MAP.get(key)
-        if not mapped:
-            # Soft keyword heuristics on ImageNet class names
-            if any(w in key for w in ("phone", "laptop", "computer", "keyboard", "monitor", "screen", "camera", "printer", "radio", "television", "modem", "watch", "speaker")):
-                mapped = ("Electronic waste", _friendly_label(key))
-            elif any(w in key for w in ("battery", "syringe", "lighter", "chemical", "medicine", "spray")):
-                mapped = ("Hazardous waste", _friendly_label(key))
-            elif any(w in key for w in ("banana", "apple", "orange", "lemon", "fruit", "vegetable", "pizza", "burger", "bread", "food", "squash", "cabbage", "mushroom")):
-                mapped = ("Organic waste", _friendly_label(key))
-            elif any(w in key for w in ("wood", "leaf", "straw", "bamboo", "cork", "tissue")):
-                mapped = ("Biodegradable waste", _friendly_label(key))
-            elif "bottle" in key and "wine" not in key and "beer" not in key:
-                mapped = ("Plastic waste", _friendly_label(key))
-            elif any(w in key for w in ("wine_bottle", "beer_bottle", "glass", "goblet", "vase", "jar")):
-                mapped = ("Glass waste", _friendly_label(key))
-            elif any(w in key for w in ("can", "pan", "kettle", "pot", "metal", "steel", "wrench", "hammer", "knife", "fork", "spoon")):
-                mapped = ("Metal waste", _friendly_label(key))
-            elif any(w in key for w in ("carton", "paper", "book", "envelope", "menu", "notebook")):
-                mapped = ("Paper waste", _friendly_label(key))
+        raw_array = np.array(img_resized, dtype=np.float32)
+        batch_raw = np.expand_dims(raw_array, axis=0)
 
-        if mapped:
-            cat, friendly_item = mapped
-            im_category_mass[cat] = im_category_mass.get(cat, 0.0) + prob
-            if cat not in im_category_best_item or prob > im_category_best_item[cat][1]:
-                im_category_best_item[cat] = (friendly_item, prob)
+        waste_preds = waste_model.predict(batch_raw, verbose=0)[0]
+        waste_scores = {class_names[i].lower(): float(waste_preds[i]) for i in range(len(class_names))}
+        best_waste_cls = max(waste_scores, key=waste_scores.get)
+        best_waste_prob = waste_scores[best_waste_cls]
 
-    # Combine TrashNet scores into the 10-category space
-    combined_scores = {cat: 0.0 for cat in ALL_TEN_CATEGORIES}
-    for tn_cls, prob in waste_scores.items():
-        cat, _ = TRASHNET_TO_CATEGORY[tn_cls]
-        # Plastic/Paper/Metal/Glass/Non-recyclable from TrashNet
-        combined_scores[cat] += prob * 0.72
+        batch_imagenet = tf.keras.applications.mobilenet_v2.preprocess_input(batch_raw.copy())
+        im_preds = imagenet_model.predict(batch_imagenet, verbose=0)
+        decoded = tf.keras.applications.mobilenet_v2.decode_predictions(im_preds, top=5)[0]
 
-    # Give cardboard an additional Recyclable waste share when strong
-    if waste_scores.get("cardboard", 0.0) > 0.45:
-        combined_scores["Recyclable waste"] += waste_scores["cardboard"] * 0.25
+        im_category_mass = {}
+        im_category_best_item = {}
+        top_imagenet_label = decoded[0][1].lower()
+        top_imagenet_prob = float(decoded[0][2])
 
-    # Blend ImageNet object recognition strongly for categories TrashNet doesn't cover
-    # (Electronic, Hazardous, Organic, Biodegradable) AND confirm packaging objects
-    for cat, mass in im_category_mass.items():
-        if cat in ("Electronic waste", "Hazardous waste", "Organic waste", "Biodegradable waste"):
-            combined_scores[cat] += mass * 1.15
+        for _, label, prob in decoded:
+            key = label.lower()
+            prob = float(prob)
+            mapped = IMAGENET_WASTE_MAP.get(key)
+            if not mapped:
+                if any(w in key for w in ("phone", "laptop", "computer", "keyboard", "monitor", "screen", "camera", "printer", "radio", "television", "modem", "watch", "speaker")):
+                    mapped = ("Electronic waste", _friendly_label(key))
+                elif any(w in key for w in ("battery", "syringe", "lighter", "chemical", "medicine", "spray")):
+                    mapped = ("Hazardous waste", _friendly_label(key))
+                elif any(w in key for w in ("banana", "apple", "orange", "lemon", "fruit", "vegetable", "pizza", "burger", "bread", "food", "squash", "cabbage", "mushroom")):
+                    mapped = ("Organic waste", _friendly_label(key))
+                elif any(w in key for w in ("wood", "leaf", "straw", "bamboo", "cork", "tissue")):
+                    mapped = ("Biodegradable waste", _friendly_label(key))
+                elif "bottle" in key and "wine" not in key and "beer" not in key:
+                    mapped = ("Plastic waste", _friendly_label(key))
+                elif any(w in key for w in ("wine_bottle", "beer_bottle", "glass", "goblet", "vase", "jar")):
+                    mapped = ("Glass waste", _friendly_label(key))
+                elif any(w in key for w in ("can", "pan", "kettle", "pot", "metal", "steel", "wrench", "hammer", "knife", "fork", "spoon")):
+                    mapped = ("Metal waste", _friendly_label(key))
+                elif any(w in key for w in ("carton", "paper", "book", "envelope", "menu", "notebook")):
+                    mapped = ("Paper waste", _friendly_label(key))
+
+            if mapped:
+                cat, friendly_item = mapped
+                im_category_mass[cat] = im_category_mass.get(cat, 0.0) + prob
+                if cat not in im_category_best_item or prob > im_category_best_item[cat][1]:
+                    im_category_best_item[cat] = (friendly_item, prob)
+
+        combined_scores = {cat: 0.0 for cat in ALL_TEN_CATEGORIES}
+        for tn_cls, prob in waste_scores.items():
+            cat, _ = TRASHNET_TO_CATEGORY[tn_cls]
+            combined_scores[cat] += prob * 0.72
+
+        if waste_scores.get("cardboard", 0.0) > 0.45:
+            combined_scores["Recyclable waste"] += waste_scores["cardboard"] * 0.25
+
+        for cat, mass in im_category_mass.items():
+            if cat in ("Electronic waste", "Hazardous waste", "Organic waste", "Biodegradable waste"):
+                combined_scores[cat] += mass * 1.15
+            else:
+                combined_scores[cat] += mass * 0.55
+
+        best_im_cat = max(im_category_mass, key=im_category_mass.get) if im_category_mass else None
+        best_im_mass = im_category_mass.get(best_im_cat, 0.0) if best_im_cat else 0.0
+
+        if top_imagenet_label in ("pop_bottle", "water_bottle") and waste_scores.get("glass", 0) > waste_scores.get("plastic", 0) + 0.25:
+            chosen_cat = "Glass waste"
+            detected_item = "Glass Beverage Bottle"
+            confidence = min(98.0, (0.55 * waste_scores["glass"] + 0.45 * min(1.0, best_im_mass)) * 100.0)
+            model_source = "Hybrid (WasteNet + ImageNet)"
+        elif best_im_cat in ("Electronic waste", "Hazardous waste", "Organic waste", "Biodegradable waste") and best_im_mass >= 0.34:
+            chosen_cat = best_im_cat
+            detected_item = im_category_best_item[best_im_cat][0]
+            raw_conf = min(0.97, best_im_mass * 1.18) if best_im_mass >= 0.50 else best_im_mass * 1.35
+            confidence = round(min(97.5, raw_conf * 100.0), 2)
+            model_source = "ImageNet Object Vision + Hybrid"
+        elif best_im_cat and best_im_mass >= 0.40:
+            chosen_cat = best_im_cat
+            detected_item = im_category_best_item[best_im_cat][0]
+            tn_agree = sum(
+                waste_scores.get(tn_cls, 0.0)
+                for tn_cls, (tn_cat, _) in TRASHNET_TO_CATEGORY.items()
+                if tn_cat == chosen_cat
+            )
+            confidence = round(min(98.0, (0.55 * min(1.0, best_im_mass * 1.15) + 0.45 * tn_agree) * 100.0), 2)
+            if tn_agree < 0.15 and best_im_mass < 0.65:
+                confidence = round(min(confidence, best_im_mass * 100.0 + 12.0), 2)
+            model_source = "Hybrid (WasteNet + ImageNet)"
         else:
-            combined_scores[cat] += mass * 0.55
+            chosen_cat, default_item = TRASHNET_TO_CATEGORY[best_waste_cls]
+            detected_item = im_category_best_item[chosen_cat][0] if chosen_cat in im_category_best_item else default_item
+            confidence = round(best_waste_prob * 100.0, 2)
+            model_source = "EcoSort MobileNetV2 (waste_classifier.keras)"
 
-    # Determine winner from ImageNet special classes vs TrashNet material classes
-    best_im_cat = max(im_category_mass, key=im_category_mass.get) if im_category_mass else None
-    best_im_mass = im_category_mass.get(best_im_cat, 0.0) if best_im_cat else 0.0
+        total_mass = sum(combined_scores.values()) or 1.0
+        sorted_cats = sorted(combined_scores.items(), key=lambda kv: kv[1], reverse=True)
+        top_candidates = [
+            {"category": cat, "score": round((score / total_mass) * 100.0, 1)}
+            for cat, score in sorted_cats[:3]
+            if score > 0
+        ]
+        if not top_candidates or top_candidates[0]["category"] != chosen_cat:
+            top_candidates = [{"category": chosen_cat, "score": round(confidence, 1)}] + [
+                c for c in top_candidates if c["category"] != chosen_cat
+            ][:2]
 
-    # Special case: pop_bottle can be plastic or glass — check TrashNet glass vs plastic
-    if top_imagenet_label in ("pop_bottle", "water_bottle") and waste_scores.get("glass", 0) > waste_scores.get("plastic", 0) + 0.25:
-        chosen_cat = "Glass waste"
-        detected_item = "Glass Beverage Bottle"
-        confidence = min(98.0, (0.55 * waste_scores["glass"] + 0.45 * min(1.0, best_im_mass)) * 100.0)
-        model_source = "Hybrid (WasteNet + ImageNet)"
-    elif best_im_cat in ("Electronic waste", "Hazardous waste", "Organic waste", "Biodegradable waste") and best_im_mass >= 0.34:
-        chosen_cat = best_im_cat
-        detected_item = im_category_best_item[best_im_cat][0]
-        # Honest calibrated confidence from ImageNet probability mass
-        raw_conf = min(0.97, best_im_mass * 1.18) if best_im_mass >= 0.50 else best_im_mass * 1.35
-        confidence = round(min(97.5, raw_conf * 100.0), 2)
-        model_source = "ImageNet Object Vision + Hybrid"
-    elif best_im_cat and best_im_mass >= 0.40:
-        # ImageNet is confident about a specific recyclable item (e.g. wine bottle, carton, tin can)
-        chosen_cat = best_im_cat
-        detected_item = im_category_best_item[best_im_cat][0]
-        tn_agree = 0.0
-        for tn_cls, (tn_cat, _) in TRASHNET_TO_CATEGORY.items():
-            if tn_cat == chosen_cat:
-                tn_agree += waste_scores.get(tn_cls, 0.0)
-        confidence = round(min(98.0, (0.55 * min(1.0, best_im_mass * 1.15) + 0.45 * tn_agree) * 100.0), 2)
-        if tn_agree < 0.15 and best_im_mass < 0.65:
-            confidence = round(min(confidence, best_im_mass * 100.0 + 12.0), 2)
-        model_source = "Hybrid (WasteNet + ImageNet)"
-    else:
-        # Fallback to trained TrashNet model (e.g. close-ups of paper, cardboard, metal scrap, plastic, glass, trash)
-        chosen_cat, default_item = TRASHNET_TO_CATEGORY[best_waste_cls]
-        detected_item = (
-            im_category_best_item[chosen_cat][0]
-            if chosen_cat in im_category_best_item
-            else default_item
+        img_std = float(np.std(raw_array))
+        if img_std < 12.0:
+            confidence = round(min(confidence, 22.0), 2)
+            detected_item = "Unclear / Blank Image"
+
+        is_uncertain = confidence < CONFIDENCE_THRESHOLD or img_std < 12.0 or (
+            best_waste_prob < 0.55 and best_im_mass < 0.34
         )
-        confidence = round(best_waste_prob * 100.0, 2)
-        model_source = "EcoSort MobileNetV2 (waste_classifier.keras)"
+        if is_uncertain and top_imagenet_prob >= 0.25:
+            detected_item = f"Possible {_friendly_label(top_imagenet_label)} (Low Confidence)"
 
-    # Optional Gemini Vision override if user configured GEMINI_API_KEY
-    gemini_result = _optional_gemini_vision(image_path)
-    if gemini_result:
-        chosen_cat = gemini_result["category"]
-        detected_item = gemini_result["detected_item"]
-        confidence = gemini_result["confidence"]
-        model_source = gemini_result["model_source"]
-
-    # Build normalized top-3 candidate list for transparency
-    total_mass = sum(combined_scores.values()) or 1.0
-    sorted_cats = sorted(combined_scores.items(), key=lambda kv: kv[1], reverse=True)
-    top_candidates = [
-        {
-            "category": cat,
-            "score": round((score / total_mass) * 100.0, 1),
+        return {
+            "detected_item": detected_item,
+            "category": chosen_cat,
+            "confidence": round(confidence, 2),
+            "is_uncertain": bool(is_uncertain),
+            "model_source": model_source,
+            "top_candidates": top_candidates,
+            "raw_trashnet_top": {"label": best_waste_cls, "score": round(best_waste_prob * 100.0, 1)},
+            "raw_imagenet_top": {"label": _friendly_label(top_imagenet_label), "score": round(top_imagenet_prob * 100.0, 1)},
         }
-        for cat, score in sorted_cats[:3]
-        if score > 0
-    ]
 
-    # Ensure primary category appears first in candidates
-    if not top_candidates or top_candidates[0]["category"] != chosen_cat:
-        top_candidates = [{"category": chosen_cat, "score": round(confidence, 1)}] + [
-            c for c in top_candidates if c["category"] != chosen_cat
-        ][:2]
+    # 4. Optional Hugging Face Inference API fallback
+    if os.environ.get("HF_API_TOKEN", "").strip():
+        hf_res = _huggingface_classify(image_path)
+        if hf_res:
+            return hf_res
 
-    # Strict uncertainty check: never claim an uncertain prediction is accurate
-    img_std = float(np.std(raw_array))
-    if img_std < 12.0:
-        confidence = round(min(confidence, 22.0), 2)
-        detected_item = "Unclear / Blank Image"
-
-    is_uncertain = confidence < CONFIDENCE_THRESHOLD or img_std < 12.0 or (
-        best_waste_prob < 0.55 and best_im_mass < 0.34 and not gemini_result
+    raise InferenceNotConfiguredError(
+        "AI inference is not configured for serverless deployment. "
+        "Set ECOSORT_INFERENCE_URL (external model server) or GEMINI_API_KEY in Vercel Environment Variables."
     )
-
-    if is_uncertain and top_imagenet_prob >= 0.25:
-        detected_item = f"Possible {_friendly_label(top_imagenet_label)} (Low Confidence)"
-
-    return {
-        "detected_item": detected_item,
-        "category": chosen_cat,
-        "confidence": round(confidence, 2),
-        "is_uncertain": bool(is_uncertain),
-        "model_source": model_source,
-        "top_candidates": top_candidates,
-        "raw_trashnet_top": {"label": best_waste_cls, "score": round(best_waste_prob * 100.0, 1)},
-        "raw_imagenet_top": {"label": _friendly_label(top_imagenet_label), "score": round(top_imagenet_prob * 100.0, 1)},
-    }

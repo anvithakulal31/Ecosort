@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 import mysql.connector
 from werkzeug.security import generate_password_hash
@@ -5,13 +6,20 @@ from werkzeug.security import generate_password_hash
 
 def get_connection():
     """Return a MySQL connection to ecosort_db using env vars or existing defaults."""
-    return mysql.connector.connect(
-        host=os.environ.get("ECOSORT_DB_HOST", "localhost"),
-        port=int(os.environ.get("ECOSORT_DB_PORT", "3306")),
-        user=os.environ.get("ECOSORT_DB_USER", "root"),
-        password=os.environ.get("ECOSORT_DB_PASSWORD", "anu@2006"),
-        database=os.environ.get("ECOSORT_DB_NAME", "ecosort_db"),
-    )
+    kwargs = {
+        "host": os.environ.get("ECOSORT_DB_HOST", "localhost"),
+        "port": int(os.environ.get("ECOSORT_DB_PORT", "3306")),
+        "user": os.environ.get("ECOSORT_DB_USER", "root"),
+        "password": os.environ.get("ECOSORT_DB_PASSWORD", "anu@2006"),
+        "database": os.environ.get("ECOSORT_DB_NAME", "ecosort_db"),
+        "connection_timeout": 10,
+    }
+    ssl_ca = os.environ.get("ECOSORT_DB_SSL_CA", "").strip()
+    if ssl_ca:
+        kwargs["ssl_ca"] = ssl_ca
+    elif os.environ.get("ECOSORT_DB_SSL", "").lower() in ("1", "true", "yes"):
+        kwargs["ssl_disabled"] = False
+    return mysql.connector.connect(**kwargs)
 
 
 def _column_exists(cursor, table_name, column_name):
