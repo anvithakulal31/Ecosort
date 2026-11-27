@@ -1,14 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/index.py": {
-      "excludeFiles": "{ai_env/**,dataset/**,trash/**,models_cache/**,**/*.keras,**/*.h5,train_model.py,test_model.py,inference_server.py,requirements-local.txt,static/uploads/**,__pycache__/**,.git/**}"
+    "app.py": {
+      "excludeFiles": "{ai_env/**,dataset/**,trash/**,models_cache/**,**/*.keras,**/*.h5,train_model.py,test_model.py,inference_server.py,requirements-local.txt,static/uploads/**,__pycache__/**,.git/**,api/**}"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index"
-    }
-  ]
+  }
 }
