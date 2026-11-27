@@ -310,7 +310,8 @@ def _gemini_vision_classify(image_path: Path):
         "category (exact match from list), confidence (number 0-100), uncertain (boolean), "
         "top_candidates (array of up to 3 objects with category and score)."
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
     payload = {
         "contents": [
             {
