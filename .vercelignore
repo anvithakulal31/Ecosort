@@ -22,7 +22,8 @@ test_model.py
 inference_server.py
 requirements-local.txt
 
-# Local uploaded sample images & backups
+# Local uploaded sample images, unused api folder & backups
+api/
 static/uploads/
 *.zip
 *.sql

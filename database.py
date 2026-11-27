@@ -1,7 +1,31 @@
-from pathlib import Path
+
 import os
+import tempfile
+from pathlib import Path
 import mysql.connector
 from werkzeug.security import generate_password_hash
+
+
+def _resolve_ssl_ca() -> str:
+    ssl_ca = os.environ.get("ECOSORT_DB_SSL_CA", "").strip()
+    if ssl_ca:
+        ca_path = Path(ssl_ca)
+        if not ca_path.is_absolute():
+            local_ca = Path(__file__).resolve().parent / ca_path
+            if local_ca.exists():
+                return str(local_ca)
+        return ssl_ca
+
+    pem_content = os.environ.get("ECOSORT_DB_SSL_CA_PEM", "").strip()
+    if pem_content:
+        tmp_ca = Path(tempfile.gettempdir()) / "ecosort_db_ca.pem"
+        tmp_ca.write_text(pem_content.replace("\\n", "\n"), encoding="utf-8")
+        return str(tmp_ca)
+
+    default_ca = Path(__file__).resolve().parent / "certs" / "ca.pem"
+    if default_ca.exists() and os.environ.get("ECOSORT_DB_HOST", "localhost") != "localhost":
+        return str(default_ca)
+    return ""
 
 
 def get_connection():
@@ -14,7 +38,7 @@ def get_connection():
         "database": os.environ.get("ECOSORT_DB_NAME", "ecosort_db"),
         "connection_timeout": 10,
     }
-    ssl_ca = os.environ.get("ECOSORT_DB_SSL_CA", "").strip()
+    ssl_ca = _resolve_ssl_ca()
     if ssl_ca:
         kwargs["ssl_ca"] = ssl_ca
     elif os.environ.get("ECOSORT_DB_SSL", "").lower() in ("1", "true", "yes"):
