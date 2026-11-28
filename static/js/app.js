@@ -53,32 +53,42 @@ window.EcoSort = {
         return safe;
     },
 
+    applyShellState(me) {
+        if (!me) return;
+        if (me.student_id) {
+            sessionStorage.setItem("student_id", me.student_id);
+            sessionStorage.setItem("student_name", me.name || "");
+        }
+        const nameEl = document.getElementById("shellUserName");
+        if (nameEl && me.name) nameEl.textContent = me.name;
+
+        const roleEl = document.getElementById("shellUserRole");
+        if (roleEl) roleEl.textContent = me.role === "admin" ? "Administrator" : "Eco Member";
+
+        if (me.role === "admin") {
+            const adminLink = document.getElementById("navAdminLink");
+            if (adminLink) adminLink.style.display = "flex";
+        }
+
+        if (typeof me.eco_points === "number") {
+            const pill = document.getElementById("topbarPointsValue");
+            if (pill) pill.textContent = me.eco_points;
+            const lvl = document.getElementById("shellUserLevel");
+            if (lvl && me.level) lvl.textContent = "Lv." + me.level.level + " • " + me.level.title;
+        }
+    },
+
     async syncShell() {
         try {
+            const cached = sessionStorage.getItem("ecosort_shell");
+            if (cached) {
+                this.applyShellState(JSON.parse(cached));
+            }
             const res = await fetch("/api/me");
             if (!res.ok) return;
             const me = await res.json();
-            if (me.student_id) {
-                sessionStorage.setItem("student_id", me.student_id);
-                sessionStorage.setItem("student_name", me.name || "");
-            }
-            const nameEl = document.getElementById("shellUserName");
-            if (nameEl && me.name) nameEl.textContent = me.name;
-
-            const roleEl = document.getElementById("shellUserRole");
-            if (roleEl) roleEl.textContent = me.role === "admin" ? "Administrator" : "Eco Member";
-
-            if (me.role === "admin") {
-                const adminLink = document.getElementById("navAdminLink");
-                if (adminLink) adminLink.style.display = "flex";
-            }
-
-            if (typeof me.eco_points === "number") {
-                const pill = document.getElementById("topbarPointsValue");
-                if (pill) pill.textContent = me.eco_points;
-                const lvl = document.getElementById("shellUserLevel");
-                if (lvl && me.level) lvl.textContent = "Lv." + me.level.level + " • " + me.level.title;
-            }
+            sessionStorage.setItem("ecosort_shell", JSON.stringify(me));
+            this.applyShellState(me);
         } catch (err) {
             console.warn("Shell sync skipped:", err);
         }

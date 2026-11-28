@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 import uuid
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -160,43 +161,71 @@ def _add_notification(cursor, student_id: int, title: str, message: str, notif_t
     )
 
 
+_TTL_CACHE = {}
+
+
+def _cache_get(key: str):
+    entry = _TTL_CACHE.get(key)
+    if entry and time.time() < entry[0]:
+        return entry[1]
+    return None
+
+
+def _cache_set(key: str, val, ttl: int = 120):
+    _TTL_CACHE[key] = (time.time() + ttl, val)
+    return val
+
+
+def _cache_clear(*keys):
+    for k in keys:
+        _TTL_CACHE.pop(k, None)
+
+
+@app.before_request
+def _start_timer():
+    request._ecosort_t0 = time.perf_counter()
+
+
+@app.after_request
+def _add_timing_header(response):
+    t0 = getattr(request, "_ecosort_t0", None)
+    if t0 is not None:
+        dur_ms = round((time.perf_counter() - t0) * 1000, 1)
+        response.headers["Server-Timing"] = f"app;dur={dur_ms}"
+    return response
+
+
 def _evaluate_achievements(cursor, student_id: int) -> list:
     """Check user's verified database totals and award any newly met badges."""
-    cursor.execute("SELECT eco_points FROM students WHERE student_id = %s", (student_id,))
-    row = cursor.fetchone()
-    eco_points = int(row[0] or 0) if row else 0
-
     cursor.execute(
         """
         SELECT
-            COUNT(*) AS total_detections,
-            SUM(CASE WHEN COALESCE(category_slug, waste_category) IN ('recyclable', 'plastic', 'paper', 'metal', 'glass', 'cardboard') THEN 1 ELSE 0 END) AS recyclable_count,
-            SUM(CASE WHEN COALESCE(category_slug, waste_category) IN ('ewaste', 'hazardous') THEN 1 ELSE 0 END) AS ewaste_hazardous_count,
-            SUM(CASE WHEN COALESCE(category_slug, waste_category) IN ('organic', 'biodegradable') THEN 1 ELSE 0 END) AS organic_count
-        FROM waste_records
-        WHERE student_id = %s AND is_uncertain = 0
+            (SELECT eco_points FROM students WHERE student_id = %s) AS eco_points,
+            (SELECT COUNT(*) FROM waste_records WHERE student_id = %s AND is_uncertain = 0) AS total_detections,
+            (SELECT COALESCE(SUM(CASE WHEN COALESCE(category_slug, waste_category) IN ('recyclable', 'plastic', 'paper', 'metal', 'glass', 'cardboard') THEN 1 ELSE 0 END), 0)
+             FROM waste_records WHERE student_id = %s AND is_uncertain = 0) AS recyclable_count,
+            (SELECT COALESCE(SUM(CASE WHEN COALESCE(category_slug, waste_category) IN ('ewaste', 'hazardous') THEN 1 ELSE 0 END), 0)
+             FROM waste_records WHERE student_id = %s AND is_uncertain = 0) AS ewaste_hazardous_count,
+            (SELECT COALESCE(SUM(CASE WHEN COALESCE(category_slug, waste_category) IN ('organic', 'biodegradable') THEN 1 ELSE 0 END), 0)
+             FROM waste_records WHERE student_id = %s AND is_uncertain = 0) AS organic_count,
+            (SELECT COUNT(*) FROM user_challenges WHERE student_id = %s AND status = 'completed') AS challenges_completed
         """,
-        (student_id,),
+        (student_id, student_id, student_id, student_id, student_id, student_id),
     )
-    stats_row = cursor.fetchone() or (0, 0, 0, 0)
-
-    cursor.execute(
-        "SELECT COUNT(*) FROM user_challenges WHERE student_id = %s AND status = 'completed'",
-        (student_id,),
-    )
-    challenges_completed = int(cursor.fetchone()[0] or 0)
-
+    row = cursor.fetchone() or (0, 0, 0, 0, 0, 0)
     metrics = {
-        "total_detections": int(stats_row[0] or 0),
-        "recyclable_count": int(stats_row[1] or 0),
-        "ewaste_hazardous_count": int(stats_row[2] or 0),
-        "organic_count": int(stats_row[3] or 0),
-        "eco_points": eco_points,
-        "challenges_completed": challenges_completed,
+        "eco_points": int(row[0] or 0),
+        "total_detections": int(row[1] or 0),
+        "recyclable_count": int(row[2] or 0),
+        "ewaste_hazardous_count": int(row[3] or 0),
+        "organic_count": int(row[4] or 0),
+        "challenges_completed": int(row[5] or 0),
     }
 
-    cursor.execute("SELECT achievement_id, code, title, description, icon, badge_color, criteria_type, criteria_value FROM achievements")
-    all_achievements = cursor.fetchall()
+    all_achievements = _cache_get("achievements_list")
+    if all_achievements is None:
+        cursor.execute("SELECT achievement_id, code, title, description, icon, badge_color, criteria_type, criteria_value FROM achievements")
+        all_achievements = _cache_set("achievements_list", cursor.fetchall(), 300)
 
     cursor.execute("SELECT achievement_id FROM user_achievements WHERE student_id = %s", (student_id,))
     earned_ids = {r[0] for r in cursor.fetchall()}
@@ -225,7 +254,7 @@ def _advance_challenges(cursor, student_id: int, category_slug: str) -> list:
     """Increment joined active challenges matching the classified category."""
     cursor.execute(
         """
-        SELECT uc.id, uc.progress_count, c.challenge_id, c.title, c.challenge_type,
+        SELECT uc.id, uc.progress_count, uc.period_key, c.challenge_id, c.title, c.challenge_type,
                c.target_category, c.target_count, c.bonus_points
         FROM user_challenges uc
         JOIN challenges c ON c.challenge_id = uc.challenge_id
@@ -236,12 +265,9 @@ def _advance_challenges(cursor, student_id: int, category_slug: str) -> list:
     rows = cursor.fetchall()
     completed_list = []
 
-    for uc_id, progress_count, ch_id, title, ch_type, target_cat, target_cnt, bonus_pts in rows:
+    for uc_id, progress_count, period_key, ch_id, title, ch_type, target_cat, target_cnt, bonus_pts in rows:
         expected_period = _current_period_key(ch_type)
-        # Ensure we only advance the active period's challenge row
-        cursor.execute("SELECT period_key FROM user_challenges WHERE id = %s", (uc_id,))
-        period_row = cursor.fetchone()
-        if not period_row or period_row[0] != expected_period:
+        if period_key != expected_period:
             continue
         if not _challenge_matches_category(target_cat, category_slug):
             continue
@@ -350,20 +376,34 @@ def serve_uploaded_file(filename):
 
 @app.route("/")
 def home():
+    cached = _cache_get("home_stats")
+    if cached is not None:
+        return render_template("index.html", stats=cached)
+
     stats = {"total_detections": 0, "total_users": 0, "categories_count": 10, "active_challenges": 5}
     try:
         db = get_connection()
         if db:
             cur = db.cursor()
             try:
-                cur.execute("SELECT COUNT(*) FROM waste_records")
-                stats["total_detections"] = cur.fetchone()[0]
-                cur.execute("SELECT COUNT(*) FROM students")
-                stats["total_users"] = cur.fetchone()[0]
-                cur.execute("SELECT COUNT(*) FROM waste_categories WHERE is_active = 1")
-                stats["categories_count"] = cur.fetchone()[0]
-                cur.execute("SELECT COUNT(*) FROM challenges WHERE is_active = 1")
-                stats["active_challenges"] = cur.fetchone()[0]
+                cur.execute(
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM waste_records),
+                        (SELECT COUNT(*) FROM students),
+                        (SELECT COUNT(*) FROM waste_categories WHERE is_active = 1),
+                        (SELECT COUNT(*) FROM challenges WHERE is_active = 1)
+                    """
+                )
+                row = cur.fetchone()
+                if row:
+                    stats = {
+                        "total_detections": row[0],
+                        "total_users": row[1],
+                        "categories_count": row[2],
+                        "active_challenges": row[3],
+                    }
+                    _cache_set("home_stats", stats, 60)
             finally:
                 cur.close()
                 db.close()
@@ -375,10 +415,15 @@ def home():
 @app.route("/test-db")
 def test_db():
     try:
+        t0 = time.perf_counter()
         db = get_connection()
         if db:
+            cur = db.cursor()
+            cur.execute("SELECT 1")
+            cur.fetchone()
+            cur.close()
             db.close()
-            return jsonify({"message": "Database connected successfully!"})
+            return jsonify({"message": "Database connected successfully!", "db_ms": round((time.perf_counter() - t0) * 1000, 1)})
     except Exception as exc:
         return jsonify({"message": f"Database connection failed: {exc}"}), 500
     return jsonify({"message": "Database connection failed!"}), 500
@@ -386,14 +431,28 @@ def test_db():
 
 @app.route("/api/health")
 def api_health():
-    return jsonify({
+    info = {
         "status": "ok",
         "vercel": IS_VERCEL,
         "has_local_tf": HAS_LOCAL_TF,
         "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "gemini_model": os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.8-flash",
         "inference_url_configured": bool(os.environ.get("ECOSORT_INFERENCE_URL", "").strip()),
         "hf_configured": bool(os.environ.get("HF_API_TOKEN", "").strip()),
-    })
+    }
+    if request.args.get("db") == "1":
+        t0 = time.perf_counter()
+        try:
+            db = get_connection()
+            cur = db.cursor()
+            cur.execute("SELECT 1")
+            cur.fetchone()
+            cur.close()
+            db.close()
+            info["db_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        except Exception as exc:
+            info["db_error"] = str(exc)
+    return jsonify(info)
 
 
 @app.route("/register-page")
@@ -485,6 +544,7 @@ def login():
             session["user_name"] = student[1]
             session["user_email"] = email
             session["role"] = student[4] or "student"
+            session["eco_points"] = int(student[3] or 0)
 
             return jsonify({
                 "message": "Login successful!",
@@ -568,22 +628,21 @@ def api_me():
     if not session.get("user_id") and session.get("role") != "admin":
         return jsonify({"authenticated": False}), 401
 
-    eco_points = 0
-    level = compute_user_level(0)
     sid = session.get("user_id")
-    if sid:
+    eco_points = session.get("eco_points")
+    if sid and eco_points is None:
         db = get_connection()
         cur = db.cursor()
         try:
             cur.execute("SELECT eco_points FROM students WHERE student_id = %s", (sid,))
             row = cur.fetchone()
-            if row:
-                eco_points = int(row[0] or 0)
-                level = compute_user_level(eco_points)
+            eco_points = int(row[0] or 0) if row else 0
+            session["eco_points"] = eco_points
         finally:
             cur.close()
             db.close()
 
+    eco_points = int(eco_points or 0)
     return jsonify({
         "authenticated": True,
         "student_id": sid,
@@ -591,7 +650,7 @@ def api_me():
         "name": session.get("user_name"),
         "role": session.get("role", "student"),
         "eco_points": eco_points,
-        "level": level,
+        "level": compute_user_level(eco_points),
     })
 
 
@@ -836,8 +895,10 @@ def predict():
 
         db.commit()
 
-        cursor.execute("SELECT eco_points FROM students WHERE student_id = %s", (student_id,))
-        total_points = int(cursor.fetchone()[0] or 0)
+        bonus_pts = sum(int(c.get("bonus_points", 0)) for c in completed_challenges)
+        total_points = int(student[1] or 0) + earned_points + bonus_pts
+        if session.get("user_id") == student_id:
+            session["eco_points"] = total_points
 
         return jsonify({
             "message": (
@@ -975,6 +1036,8 @@ def confirm_manual_category(record_id):
 
         cursor.execute("SELECT eco_points FROM students WHERE student_id = %s", (target_sid,))
         total_points = int(cursor.fetchone()["eco_points"] or 0)
+        if session.get("user_id") == target_sid:
+            session["eco_points"] = total_points
 
         return jsonify({
             "message": (
@@ -1205,13 +1268,16 @@ def api_dashboard_stats():
 
 @app.route("/api/categories")
 def api_categories():
+    cached = _cache_get("categories_list")
+    if cached is not None:
+        return jsonify(cached)
     db = get_connection()
     cursor = db.cursor(dictionary=True)
     try:
         cursor.execute(
             "SELECT * FROM waste_categories WHERE is_active = 1 ORDER BY category_id ASC"
         )
-        return jsonify(cursor.fetchall())
+        return jsonify(_cache_set("categories_list", cursor.fetchall(), 120))
     finally:
         cursor.close()
         db.close()
@@ -1521,6 +1587,8 @@ def redeem_reward(reward_id):
 
         cursor.execute("SELECT eco_points FROM students WHERE student_id = %s", (student_id,))
         remaining = int(cursor.fetchone()["eco_points"] or 0)
+        if session.get("user_id") == student_id:
+            session["eco_points"] = remaining
 
         return jsonify({
             "message": f"Successfully redeemed {reward['title']}!",
@@ -1537,6 +1605,9 @@ def redeem_reward(reward_id):
 
 @app.route("/api/collections")
 def api_collections():
+    cached = _cache_get("collections_list")
+    if cached is not None:
+        return jsonify(cached)
     db = get_connection()
     cursor = db.cursor(dictionary=True)
     try:
@@ -1544,7 +1615,7 @@ def api_collections():
         rows = cursor.fetchall()
         for r in rows:
             r["updated_at"] = str(r["updated_at"])
-        return jsonify(rows)
+        return jsonify(_cache_set("collections_list", rows, 120))
     finally:
         cursor.close()
         db.close()
@@ -1816,6 +1887,7 @@ def admin_update_category(category_id):
             ),
         )
         db.commit()
+        _cache_clear("categories_list")
         return jsonify({"message": "Category disposal rule updated!"})
     except Exception as exc:
         db.rollback()
@@ -1968,6 +2040,7 @@ def admin_schedules():
             ),
         )
         db.commit()
+        _cache_clear("collections_list")
         return jsonify({"message": "Collection schedule added!"}), 201
     finally:
         cursor.close()
@@ -1982,6 +2055,7 @@ def admin_delete_schedule(schedule_id):
     try:
         cursor.execute("DELETE FROM collection_schedules WHERE schedule_id = %s", (schedule_id,))
         db.commit()
+        _cache_clear("collections_list")
         return jsonify({"message": "Schedule deleted"})
     finally:
         cursor.close()
