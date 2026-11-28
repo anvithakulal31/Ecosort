@@ -328,7 +328,7 @@ async function analyzeWaste() {
             EcoSort.toast(msg);
             document.getElementById("modelBadge").textContent = "Configuration / Error";
             document.getElementById("resultEmpty").style.display = "block";
-            document.getElementById("resultEmpty").innerHTML = `<div style="background:#fee2e2; color:#991b1b; padding:16px; border-radius:12px; text-align:left; font-size:13.5px;"><strong>Detection Unavailable:</strong><br>${msg}</div>`;
+            document.getElementById("resultEmpty").innerHTML = `<div style="background:#fee2e2; color:#991b1b; padding:16px; border-radius:12px; text-align:left; font-size:13.5px;"><strong>Detection Unavailable:</strong><br>${msg}<div style="margin-top:12px;"><button class="btn btn-dark btn-sm" onclick="analyzeWaste()">Retry Analysis</button></div></div>`;
             document.getElementById("resultLoaded").style.display = "none";
             return;
         }

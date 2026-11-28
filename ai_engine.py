@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import time
 from pathlib import Path
 
 import requests
@@ -310,8 +311,12 @@ def _gemini_vision_classify(image_path: Path):
         "category (exact match from list), confidence (number 0-100), uncertain (boolean), "
         "top_candidates (array of up to 3 objects with category and score)."
     )
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    primary_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.8-flash"
+    candidate_models = []
+    for m in (primary_model, "gemini-flash-latest", "gemini-flash-lite-latest"):
+        if m not in candidate_models:
+            candidate_models.append(m)
+
     payload = {
         "contents": [
             {
@@ -323,9 +328,29 @@ def _gemini_vision_classify(image_path: Path):
         ],
         "generationConfig": {"responseMimeType": "application/json"},
     }
-    resp = requests.post(url, json=payload, timeout=18)
-    if not resp.ok:
-        raise RuntimeError(f"Gemini Vision API error ({resp.status_code}): {resp.text[:200]}")
+
+    resp = None
+    used_model = primary_model
+    for idx, model_name in enumerate(candidate_models):
+        used_model = model_name
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        for attempt in range(2):
+            resp = requests.post(url, json=payload, timeout=18)
+            if resp.ok:
+                break
+            if resp.status_code in (429, 503) and attempt == 0:
+                time.sleep(0.8)
+                continue
+            break
+        if resp is not None and resp.ok:
+            break
+        if resp is not None and resp.status_code not in (404, 429, 503):
+            break
+
+    if resp is None or not resp.ok:
+        status_code = resp.status_code if resp is not None else "network"
+        err_text = resp.text[:200] if resp is not None else "No response"
+        raise RuntimeError(f"Gemini Vision API error ({status_code}): {err_text}")
 
     text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
     text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
@@ -344,7 +369,7 @@ def _gemini_vision_classify(image_path: Path):
         "category": matched_cat,
         "confidence": conf,
         "is_uncertain": is_unc,
-        "model_source": "Gemini Vision AI",
+        "model_source": f"Gemini Vision ({used_model})",
         "top_candidates": candidates[:3],
     }
 

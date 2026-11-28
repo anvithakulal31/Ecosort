@@ -8,20 +8,23 @@ def _optional_gemini_chat(user_message: str, context_summary: str):
     if not api_key:
         return None
     try:
-        model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        primary_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.8-flash"
         system_prompt = (
             "You are EcoSort AI Recycling Assistant, a helpful waste management and sustainability advisor. "
             "Answer clearly, concisely, and practically using the campus/local disposal rules below.\n\n"
             f"Context:\n{context_summary}\n\nUser Question: {user_message}"
         )
-        resp = requests.post(
-            url,
-            json={"contents": [{"parts": [{"text": system_prompt}]}]},
-            timeout=10,
-        )
-        if resp.ok:
-            return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        for model_name in (primary_model, "gemini-flash-latest", "gemini-flash-lite-latest"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            resp = requests.post(
+                url,
+                json={"contents": [{"parts": [{"text": system_prompt}]}]},
+                timeout=10,
+            )
+            if resp.ok:
+                return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if resp.status_code not in (404, 429, 503):
+                break
     except Exception:
         return None
     return None
