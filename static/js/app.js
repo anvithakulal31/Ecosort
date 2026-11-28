@@ -73,15 +73,11 @@ window.EcoSort = {
                 if (adminLink) adminLink.style.display = "flex";
             }
 
-            if (me.student_id) {
-                const ptsRes = await fetch("/student-points/" + me.student_id);
-                if (ptsRes.ok) {
-                    const ptsData = await ptsRes.json();
-                    const pill = document.getElementById("topbarPointsValue");
-                    if (pill) pill.textContent = ptsData.total_points;
-                    const lvl = document.getElementById("shellUserLevel");
-                    if (lvl && ptsData.level) lvl.textContent = "Lv." + ptsData.level.level + " • " + ptsData.level.title;
-                }
+            if (typeof me.eco_points === "number") {
+                const pill = document.getElementById("topbarPointsValue");
+                if (pill) pill.textContent = me.eco_points;
+                const lvl = document.getElementById("shellUserLevel");
+                if (lvl && me.level) lvl.textContent = "Lv." + me.level.level + " • " + me.level.title;
             }
         } catch (err) {
             console.warn("Shell sync skipped:", err);

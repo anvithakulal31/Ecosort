@@ -302,23 +302,52 @@ dropZone.addEventListener("drop", (e) => {
     if (e.dataTransfer.files.length) handleFileSelect(e.dataTransfer.files[0]);
 });
 
+async function compressImageForUpload(blobOrFile) {
+    if (blobOrFile.size <= 250 * 1024) return blobOrFile;
+    return new Promise((resolve) => {
+        const img = new Image();
+        const url = URL.createObjectURL(blobOrFile);
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            const maxDim = 720;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+                if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+                else { w = Math.round((w * maxDim) / h); h = maxDim; }
+            }
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            c.getContext("2d").drawImage(img, 0, 0, w, h);
+            c.toBlob((compressed) => resolve(compressed || blobOrFile), "image/jpeg", 0.85);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(blobOrFile); };
+        img.src = url;
+    });
+}
+
 async function analyzeWaste() {
     const btn = document.getElementById("analyzeBtn");
     const formData = new FormData();
 
+    btn.disabled = true;
+    btn.textContent = "Preparing & Analyzing...";
+    document.getElementById("modelBadge").textContent = "Running Inference...";
+
     if (currentMode === "camera" && capturedBlob) {
-        formData.append("image", capturedBlob, "camera_capture.jpg");
+        const optimized = await compressImageForUpload(capturedBlob);
+        formData.append("image", optimized, "camera_capture.jpg");
         formData.append("source_type", "camera");
     } else if (currentMode === "upload" && selectedFile) {
-        formData.append("image", selectedFile);
+        const optimized = await compressImageForUpload(selectedFile);
+        formData.append("image", optimized, "upload_item.jpg");
         formData.append("source_type", "upload");
     } else {
+        btn.disabled = false;
+        btn.textContent = "Analyze With EcoSort AI";
         return;
     }
-
-    btn.disabled = true;
-    btn.textContent = "Analyzing with AI...";
-    document.getElementById("modelBadge").textContent = "Running Inference...";
 
     try {
         const res = await fetch("/predict", { method: "POST", body: formData });

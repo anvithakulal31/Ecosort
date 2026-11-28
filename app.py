@@ -63,6 +63,7 @@ app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -566,12 +567,31 @@ def admin_login():
 def api_me():
     if not session.get("user_id") and session.get("role") != "admin":
         return jsonify({"authenticated": False}), 401
+
+    eco_points = 0
+    level = compute_user_level(0)
+    sid = session.get("user_id")
+    if sid:
+        db = get_connection()
+        cur = db.cursor()
+        try:
+            cur.execute("SELECT eco_points FROM students WHERE student_id = %s", (sid,))
+            row = cur.fetchone()
+            if row:
+                eco_points = int(row[0] or 0)
+                level = compute_user_level(eco_points)
+        finally:
+            cur.close()
+            db.close()
+
     return jsonify({
         "authenticated": True,
-        "student_id": session.get("user_id"),
+        "student_id": sid,
         "admin_id": session.get("admin_id"),
         "name": session.get("user_name"),
         "role": session.get("role", "student"),
+        "eco_points": eco_points,
+        "level": level,
     })
 
 

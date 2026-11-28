@@ -3,7 +3,10 @@ import os
 import tempfile
 from pathlib import Path
 import mysql.connector
+from mysql.connector import pooling
 from werkzeug.security import generate_password_hash
+
+_DB_POOL = None
 
 
 def _resolve_ssl_ca() -> str:
@@ -28,8 +31,7 @@ def _resolve_ssl_ca() -> str:
     return ""
 
 
-def get_connection():
-    """Return a MySQL connection to ecosort_db using env vars or existing defaults."""
+def _build_conn_kwargs() -> dict:
     kwargs = {
         "host": os.environ.get("ECOSORT_DB_HOST", "localhost"),
         "port": int(os.environ.get("ECOSORT_DB_PORT", "3306")),
@@ -43,7 +45,23 @@ def get_connection():
         kwargs["ssl_ca"] = ssl_ca
     elif os.environ.get("ECOSORT_DB_SSL", "").lower() in ("1", "true", "yes"):
         kwargs["ssl_disabled"] = False
-    return mysql.connector.connect(**kwargs)
+    return kwargs
+
+
+def get_connection():
+    """Return a pooled MySQL connection to ecosort_db (fast reuse across warm requests)."""
+    global _DB_POOL
+    if _DB_POOL is None:
+        _DB_POOL = pooling.MySQLConnectionPool(
+            pool_name="ecosort_pool",
+            pool_size=int(os.environ.get("ECOSORT_DB_POOL_SIZE", "5")),
+            pool_reset_session=True,
+            **_build_conn_kwargs(),
+        )
+    conn = _DB_POOL.get_connection()
+    if not conn.is_connected():
+        conn.reconnect(attempts=2, delay=0.2)
+    return conn
 
 
 def _column_exists(cursor, table_name, column_name):
@@ -441,11 +459,31 @@ def _seed_defaults(cursor):
             )
 
 
-def init_db():
+def init_db(force: bool = False):
     """Safely upgrade existing tables and create missing Smart Waste Management tables."""
     db = get_connection()
     cursor = db.cursor()
     try:
+        # Fast-path check: avoid 50+ remote DDL/seed round trips on every serverless cold start
+        if not force:
+            try:
+                cursor.execute(
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chat_logs') AS has_chat,
+                        (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'waste_records' AND COLUMN_NAME = 'model_source') AS has_col,
+                        (SELECT COUNT(*) FROM waste_categories) AS cat_cnt,
+                        (SELECT COUNT(*) FROM admins) AS adm_cnt
+                    """
+                )
+                has_chat, has_col, cat_cnt, adm_cnt = cursor.fetchone()
+                if has_chat and has_col and cat_cnt >= 10 and adm_cnt >= 1:
+                    return
+            except Exception:
+                pass
+
         # Preserve and extend existing students table
         cursor.execute(
             """
