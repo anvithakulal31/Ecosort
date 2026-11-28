@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import os
 import time
@@ -289,20 +290,23 @@ def _remote_inference_service(image_path: Path):
     return None
 
 
+def _prepare_gemini_image_b64(image_path: Path) -> tuple[str, str]:
+    """Downscale and JPEG-compress image in memory for fast vision API inference."""
+    with Image.open(image_path) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        img.thumbnail((512, 512), Image.Resampling.BILINEAR)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=80, optimize=True)
+        return "image/jpeg", base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def _gemini_vision_classify(image_path: Path):
     """Classify via Gemini Vision REST API (GEMINI_API_KEY) — zero Lambda size overhead."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
 
-    mime = "image/jpeg"
-    ext = image_path.suffix.lower()
-    if ext == ".png":
-        mime = "image/png"
-    elif ext == ".webp":
-        mime = "image/webp"
-
-    b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    mime, b64 = _prepare_gemini_image_b64(image_path)
     prompt = (
         "Identify the primary waste item in this image and classify it into EXACTLY ONE of these categories: "
         + ", ".join(ALL_TEN_CATEGORIES)
@@ -330,24 +334,27 @@ def _gemini_vision_classify(image_path: Path):
     }
 
     resp = None
+    last_exc = None
     used_model = primary_model
-    for idx, model_name in enumerate(candidate_models):
+    for model_name in candidate_models:
         used_model = model_name
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-        for attempt in range(2):
-            resp = requests.post(url, json=payload, timeout=18)
+        try:
+            resp = requests.post(url, json=payload, timeout=(4, 14))
+            last_exc = None
             if resp.ok:
                 break
-            if resp.status_code in (429, 503) and attempt == 0:
-                time.sleep(0.8)
-                continue
-            break
-        if resp is not None and resp.ok:
-            break
-        if resp is not None and resp.status_code not in (404, 429, 503):
-            break
+            if resp.status_code not in (404, 429, 503):
+                break
+            time.sleep(0.3)
+        except requests.exceptions.RequestException as exc:
+            last_exc = exc
+            resp = None
+            continue
 
     if resp is None or not resp.ok:
+        if last_exc is not None:
+            raise RuntimeError(f"Gemini request timed out or failed across models: {last_exc}")
         status_code = resp.status_code if resp is not None else "network"
         err_text = resp.text[:200] if resp is not None else "No response"
         raise RuntimeError(f"Gemini Vision API error ({status_code}): {err_text}")
